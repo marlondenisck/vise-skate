@@ -124,6 +124,7 @@
 #include <cstring>
 #include <iterator>
 #include <string>
+#include <thread>
 #include <vector>
 
 namespace {
@@ -3070,14 +3071,15 @@ void tick() {
 // ---- end 2026-12-09 bail handoff ----
 
 namespace rideprefs {
-std::atomic<unsigned> difficulty{1}, style{0};
+std::atomic<unsigned> difficulty{0}, style{0};  // Easy = the runtime's default (owner 2026-12-14: PR #3 had Normal)
+std::atomic<bool> diff_user{false};  // sv_set_difficulty is sent only after the user (or the ini) picked a level; quickmenu's motor boost owns it otherwise
 int icons=0;
 std::atomic<bool> dirty{true};
 const char* levels[]{"Difficulty: Easy","Difficulty: Normal","Difficulty: Hardcore"};
 const char* styles[]{"Style: Default","Style: Loose","Style: Gonzo","Style: Aggressive"};
 void VISE_CALL replay(void*) { if(g && g->skate==SkateState::active) rideclip::request=true; }
 void VISE_CALL air_toggle(void*, int32_t on){ unlimited=on!=0; dirty=true; }
-void VISE_CALL level(void*) { difficulty=(difficulty.load()+1)%3; dirty=true; }
+void VISE_CALL level(void*) { difficulty=(difficulty.load()+1)%3; diff_user=true; dirty=true; }
 void VISE_CALL change(void*) { style=(style.load()+1)%4; dirty=true; }
 void load(const wchar_t* file) {
     for(int i=0;i<2;++i)
@@ -3086,7 +3088,8 @@ void load(const wchar_t* file) {
     icons=GetPrivateProfileIntW(L"Ride",L"ReplayIcons",0,file)%3;
     rideclip::smoothing=GetPrivateProfileIntW(L"Ride",L"SmoothMotion",1,file)!=0;
     unlimited=GetPrivateProfileIntW(L"Ride",L"UnlimitedAir",1,file)!=0;
-    difficulty=GetPrivateProfileIntW(L"Ride",L"Difficulty",1,file)%3;
+    difficulty=GetPrivateProfileIntW(L"Ride",L"Difficulty",0,file)%3;
+    diff_user=difficulty.load()!=0;
     style=GetPrivateProfileIntW(L"Ride",L"Style",0,file)%4;
 }
 void apply(Runtime& r,bool activating) {
@@ -3118,10 +3121,10 @@ void apply(Runtime& r,bool activating) {
     const bool unbounded=airtime();
     unsigned queued=0;
     unsigned a=0,b=0;
-    auto call=[&]{if(limit_fn) queued=limit_fn(r.rt,unbounded ? 0.f : 30.f); if(level_fn) a=level_fn(r.rt,d); if(style_fn) b=style_fn(r.rt,s);};
+    auto call=[&]{if(limit_fn) queued=limit_fn(r.rt,unbounded ? 0.f : 30.f); if(level_fn && diff_user) a=level_fn(r.rt,d); if(style_fn) b=style_fn(r.rt,s);};
     if (!guarded(call)) { LOGW("Ride settings call failed"); return; }
     LOGI("Unlimited airtime %s (queued %u)",unbounded ? "on" : "off",queued);
-    LOGI("Ride %s (%u), %s (%u)",levels[d],a,styles[s],b);
+    LOGI("Ride %s (%u%s), %s (%u)",levels[d],a,diff_user?"":", not sent: runtime default",styles[s],b);
 
 }
 }
@@ -5985,6 +5988,7 @@ VISE_PLUGIN_SHUTDOWN(const vise_host_api_v1* host) {
         const vise_host_api_v1* h = host ? host : p->host;
         if (h && vise_handle_valid(p->tick)) vise::Host(h).unregister_tick(p->tick);
         editor_mouse::stop();
+        native_ride::stop_writer();  // join the ini writer before the .asi can unload
         forge::shutdown();  // 2026-12-09 forge: logs if the editor was up (no natives at unload)
         ramps::shutdown();  // 2026-12-09 ramps: logs the entities left (no natives at unload)
         board::shutdown();

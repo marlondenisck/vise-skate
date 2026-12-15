@@ -112,6 +112,7 @@ struct State {
     const vise_host_api_v1* host = nullptr;
     bool on = true, gate_on_foot = true, vise_pages = true;
     bool latched = false, toggle_req = false;  // 2026-12-11 menu-cleanup: the static skate menu is up / asked for
+    bool hold_lb = false;  // 2026-12-11 menu-hold-lb: opened with LB held -> it closes when LB is released
     bool start_left = true;  // 2026-12-09 cardstyle2: ini pad_menu_start_dpad=left (default) | right (old map)
     ULONGLONG a_rep_next = 0;  // 2026-12-09 cardstyle2: A held on a Card position move row repeats
     // input
@@ -619,7 +620,8 @@ bool lr_taken() {
     const State& s = S();
     if (!s.active || !s.latched) return false;
     const int sel = s.sel[s.page][s.level[s.page] ? 1 : 0];
-    return sel >= 0 && sel < s.list.n && s.list.items[sel].kind == Kind::boost;
+    return sel >= 0 && sel < s.list.n &&
+           (s.list.items[sel].kind == Kind::boost || (s.list.items[sel].kind == Kind::rate && s.list.items[sel].arg < 3));
 }
 
 bool review_open() {
@@ -638,31 +640,39 @@ TickOut tick(const TickIn& in) {
     s.masked &= b;  // a masked button is Skate's again once released (even after LB went up)
     s.last_riding = in.riding;
     const bool lb = (b & kXLShoulder) != 0;
-    // 2026-12-11 menu-cleanup: the static skate menu (stays up without LB). Opens when the player is free or the board
-    // is out; closes on the chord again, B on the first list, a pick that leaves (teleport, editors), pause, a blocked
-    // player, or when the overlay can't draw.
+    // 2026-12-11 menu-cleanup: the static skate menu. Opens when the player is free or the board is out; closes on B on
+    // the first list, a pick that leaves (teleport, editors), pause, a blocked player, or when the overlay can't draw.
+    // 2026-12-13 (user) menu-hold-lb: it is only drawn while LB is held. While skating, releasing LB hides it and keeps
+    // the place (list, level, selected row): the next LB press shows the same place. Off the board, releasing LB closes
+    // it. Leaving skate mode, or B on the first list, goes back to the key list. While skating the chord toggles: from the key list it opens the menu, from the menu it goes back to the key list.
     const bool toggle = s.toggle_req;
     s.toggle_req = false;
     const bool menu_ok = s.on && overlay_ok() && !in.list_menu_open && !in.paused &&
                          (in.riding || in.board_out || in.on_foot_ok);
+    const bool skate_mode = in.riding || in.board_out;
     if (toggle && s.latched) {
-        close_menu("the chord again");
+        // 2026-12-13 (user): skating: the chord = B out to the top = the key list, and the place is forgotten; off the
+        // board it does nothing
+        if (skate_mode) close_menu("the chord (back to the key list)");
     } else if (toggle && !menu_ok) {
         logf(VISE_LOG_INFO, "skate menu: not now (paused / player not free / game list menu open / overlay off)");
     } else if (toggle) {
         s.latched = true;
         s.page = kHome;
         s.rep_bit = 0;
-        logf(VISE_LOG_INFO, "skate menu: opened (%s)", in.riding ? "riding" : "on foot");
+        s.hold_lb = lb;  // the VISE Menu row opens it without LB: that one stays up until B / the chord
+        logf(VISE_LOG_INFO, "skate menu: opened (%s%s)", in.riding ? "riding" : "on foot", s.hold_lb ? ", while LB is held" : "");
     } else if (s.latched && !menu_ok) {
         close_menu("paused / player not free / overlay off");
+    } else if (s.latched && s.hold_lb && !lb && !skate_mode) {
+        close_menu("LB released off the board");  // skate mode ended while LB was up: the place is forgotten
     }
     // 2026-12-09 cardstyle2: board out (skating / activating / bail handoff) too; on foot only without wheel mode (the
     // wheel slot is not a card)
     // 2026-12-10 (user): the card type is chosen at the LB press: start skating from the weapon wheel (LB + d-pad) and
     // the card waits for the next press; stop with LB held and the card stays until LB is released
     if (!lb) s.lb_skate = in.riding || in.board_out;
-    const bool active = s.latched || (s.on && lb && overlay_ok() && !in.list_menu_open && !in.paused &&
+    const bool active = (s.latched && (lb || !s.hold_lb)) || (s.on && lb && overlay_ok() && !in.list_menu_open && !in.paused &&
                                       (s.lb_skate || (s.gate_on_foot && in.on_foot_ok && !hud_overlay::wheel_mode_on())));
     if (active != s.active) {
         if (s.shows < 200) {
@@ -702,14 +712,6 @@ TickOut tick(const TickIn& in) {
         if (n > 0) sel = ((sel + move) % n + n) % n;
         else sel = 0;
         // 2026-12-09 cardstyle2: A held on a Card position move row repeats (400 ms, then every 50 ms)
-        if(s.page==kPhysics && !lb){
-            constexpr uint16_t left=4,right=8;
-            s.masked |= b & (left|right);
-            if(sel<3 && ((rise & (left|right))==left || (rise & (left|right))==right)){
-                ride_rates::adjust(sel,(rise & right)?1:-1);
-                build(s.list,s.page,0,in.view_on);
-            }
-        }
         bool a_fire = (rise & kXA) != 0;
         if (a_fire) s.a_rep_next = now + kRepeatDelayMs;
         else if ((b & kXA) && n > 0 && s.list.items[sel].kind == Kind::pos_move && now >= s.a_rep_next)
@@ -742,6 +744,11 @@ TickOut tick(const TickIn& in) {
             s.masked |= static_cast<uint16_t>(rise & (kXDpadLeft | kXDpadRight));
             quickmenu::step_boost_mps(jump, rise & kXDpadRight ? 1 : -1);
             flash("%s boost: %g m/s (saved)", jump ? "Jump" : "Speed", quickmenu::boost_mps(jump));
+            build(s.list, s.page, s.level[s.page], in.view_on);
+        } else if ((rise & (kXDpadLeft | kXDpadRight)) && n > 0 && s.list.items[sel].kind == Kind::rate && s.list.items[sel].arg < 3) {
+            // Physics rows: left / right step the value like the boost row (lr_taken keeps the LB chords away; works with LB held)
+            s.masked |= static_cast<uint16_t>(rise & (kXDpadLeft | kXDpadRight));
+            ride_rates::adjust(s.list.items[sel].arg, rise & kXDpadRight ? 1 : -1);
             build(s.list, s.page, s.level[s.page], in.view_on);
         } else if ((rise & kXX) && s.page == kTeleport) {  // 2026-12-10 (user): save the current spot
             out.host = Host::tp_add;

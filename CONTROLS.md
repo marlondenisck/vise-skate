@@ -77,7 +77,7 @@ The list needs the game in **borderless or windowed** mode. In exclusive fullscr
 
 ## The skate menu
 
-**LB** + **D-pad right** opens the skate menu. Release **LB** to keep browsing. Press **B** at the top level to close the menu.
+**LB** + **D-pad right** opens the skate menu. The menu is only drawn while you hold **LB**. While you are skating, letting go of LB hides it and the game remembers where you were (the list, and the highlighted row): hold LB again and the same place is back, not the key list. Off the board, letting go of LB closes it.
 It is a list about half the screen wide, to the right of the minimap.
 
 | Press | Does |
@@ -87,7 +87,7 @@ It is a list about half the screen wide, to the right of the minimap.
 | **B** | Back one list. On the first list: leave the menu (LB shows the key list again) |
 | **LB** + **D-pad right** (while skating) | From any list: back to the key list and forget the place. From the key list: open the menu again |
 
-Without the board, LB keeps the game's weapon wheel.
+The remembered place is forgotten when you stop skating, after **B** on the first list, and after a pick that takes you somewhere (teleport, park editor, free camera); LB then shows the key list. Without the board, LB keeps the game's weapon wheel.
 
 While the menu is open your D-pad and face buttons go to the menu, not to the skater. On foot, the game's own
 controls pause while it is open. It also closes when you pause. The menu opened from VISE Menu (no LB held) stays open until **B**.

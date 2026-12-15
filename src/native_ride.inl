@@ -19,6 +19,9 @@ int value(int field){
 }
 int saved[Fields]{};
 void remember(){for(int i=0;i<Fields;++i)saved[i]=value(i);}
+std::thread writer;
+std::atomic<bool> writer_busy{false};
+void stop_writer(){ if(writer.joinable())writer.join(); }  // VISE_PLUGIN_SHUTDOWN joins it too
 struct Option{
     const char* text;
     int field,target;
@@ -105,7 +108,7 @@ void sync(Plugin& p){
             case Grind:ride_rates::grind=n;ride_rates::changed=true;break;
             case Foot:camera::g_goofy.store(n);break;
             case Gravity:case Flip: ride_rates::values[o.field-Gravity]=n;ride_rates::changed=true;break;
-            case Difficulty:rideprefs::difficulty=n;rideprefs::dirty=true;break;
+            case Difficulty:rideprefs::difficulty=n;rideprefs::diff_user=true;rideprefs::dirty=true;break;
             case Style:rideprefs::style=n;rideprefs::dirty=true;break;
             case Air:rideprefs::air_toggle(nullptr,n);break;
             case Smooth:rideclip::smoothing=n!=0;break;
@@ -114,18 +117,24 @@ void sync(Plugin& p){
     };
     for(auto& o:options)consume(o);
     for(auto& o:fine)consume(o);
-    for(int i=0;i<Fields;++i){
-        int n=value(i);
-        if(n==saved[i])continue;
-        static ULONGLONG retry[Fields]{};
-        if(retry[i] && GetTickCount64()<retry[i])continue;
-        const std::wstring text=i==CameraHigh ? (n?L"high":L"low") : std::to_wstring(n);
-        if(WritePrivateProfileStringW(i==CameraHigh?L"skate":L"Ride",keys[i],text.c_str(),p.ini_path.c_str())){
-            saved[i]=n;
-            retry[i]=0;
-        } else {
-            retry[i]=GetTickCount64()+5000;
-            LOGW("Could not persist Ride setting %d",i);
+    // ini write = blocking file I/O: never on the script thread (review PR #3 #4). The tick only diffs; one worker writes.
+    if(!writer_busy.load()){
+        std::vector<std::pair<int,std::wstring>> jobs;
+        for(int i=0;i<Fields;++i){
+            int n=value(i);
+            if(n==saved[i])continue;
+            jobs.emplace_back(i,i==CameraHigh ? (n?L"high":L"low") : std::to_wstring(n));
+            saved[i]=n;  // shortcut: a failed write is logged, not retried (re-saved on the next change)
+        }
+        if(!jobs.empty()){
+            stop_writer();
+            writer_busy=true;
+            writer=std::thread([jobs=std::move(jobs),ini=p.ini_path]{
+                for(auto& j:jobs)
+                    if(!WritePrivateProfileStringW(j.first==CameraHigh?L"skate":L"Ride",keys[j.first],j.second.c_str(),ini.c_str()))
+                        LOGW("Could not persist Ride setting %d",j.first);
+                writer_busy=false;
+            });
         }
     }
     if(!p.menu || !p.settings_page || !GetModuleHandleW(L"vise-menu.asi"))return;
