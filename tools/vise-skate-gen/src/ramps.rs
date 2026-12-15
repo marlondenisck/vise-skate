@@ -1,6 +1,6 @@
 //! `ramp-models`: placeable ramp / ledge / rail props with their exact collision (generated/data/ramp_models.bin +
 //! ramp_models.json), a port of tools/gen/gen_skate_ramp_models.py that writes the same bytes (the json's `generated`
-//! time aside). Method and file layout: the Python docstring. Models read in memory (no extracted/ copies); the
+//! time aside; the ss_24 park pieces (SS24, 2026-12-14) are Rust only). Method and file layout: the Python docstring. Models read in memory (no extracted/ copies); the
 //! reference header generated/include/ramp_models_data.hpp (tests only) is not written: the Python writes it.
 
 use crate::datafile::{write_file, Writer};
@@ -8,6 +8,7 @@ use crate::game::Game;
 use crate::placement::glob;
 use crate::pyjson::{self, fl, opt, s, J};
 use crate::pymath::{py_max, py_round_n, NeumaierSum};
+use crate::parkrails;
 use crate::zbn::{self, add, cross, dot, mulv, sub, u16_at, u8_at, ptr_at, vec3_at, Bad, Mat, Tri, V3, R};
 use crate::Progress;
 use anyhow::{anyhow, bail, Context, Result};
@@ -25,8 +26,42 @@ const MAX_PER_CATEGORY: usize = 12; // src/skate_data.hpp kMaxPerCategory
 // id, menu text, category, model, kind, material (1 concrete, 53 wood, 55 metal), why, z_lift: the Python's CURATED
 #[rustfmt::skip]
 // 2026-12-14 (owner): the 37 GTA VI props that were here were scrapped ("none of them are good"); none came from Skate 3
-// files. The palette is empty until Skate 3 pieces are ported; world-label picks (read_picks) still apply.
+// files. World-label picks (read_picks) still apply.
 const CURATED: [(&str, &str, &str, &str, &str, u8, &str, f64); 0] = [];
+// 2026-12-14 (owner): the palette starts with GTA VI's own skate park pieces (ss_24), the Skate 3 port later. Map
+// drawables with no embedded bound: park_row cuts their collision out of the park's ss_24_*.zbn tiles and measures z_lift
+// (the 0.0 here is a placeholder). A piece that can't be cut is skipped, never fatal. Spawning them is unverified in
+// game (ramps.cpp gates them with IS_MODEL_VALID and greys out a piece that fails).
+#[rustfmt::skip]
+const SS24: [(&str, &str, &str, &str, &str, u8, &str, f64); 9] = [
+    ("ss24_a", "Park piece A", "park", "ss_24_ground_structure_01_a", "ramp", 1, "ss_24 skate park deck piece", 0.0),
+    ("ss24_b", "Park piece B", "park", "ss_24_ground_structure_01_b", "ramp", 1, "ss_24 skate park deck piece", 0.0),
+    ("ss24_c", "Park piece C", "park", "ss_24_ground_structure_01_c", "ramp", 1, "ss_24 skate park deck piece", 0.0),
+    ("ss24_d", "Park piece D", "park", "ss_24_ground_structure_01_d", "ramp", 1, "ss_24 skate park deck piece", 0.0),
+    ("ss24_e", "Park piece E", "park", "ss_24_ground_structure_01_e", "ramp", 1, "ss_24 skate park deck piece", 0.0),
+    ("ss24_f", "Park piece F", "park", "ss_24_ground_structure_01_f", "ramp", 1, "ss_24 skate park deck piece", 0.0),
+    ("ss24_railsa", "Park rail set A", "rails", "ss_24_ground_structure_01_railsa", "rail", 55, "ss_24 skate park rail set", 0.0),
+    ("ss24_railsb", "Park rail set B", "rails", "ss_24_ground_structure_01_railsb", "rail", 55, "ss_24 skate park rail set", 0.0),
+    ("ss24_pipe", "Park pipe rail", "rails", "ss_24_pipe_01", "rail", 55, "ss_24 skate park pipe rail", 0.0),
+];
+// 2026-12-14 donor archetypes (code/brain/world/skate/notes/2026-12-14-map-piece-probe-result.md route C): the ss_24
+// archetypes exist only while the park's map typ is loaded, so each piece's drawable is served by vise-vfs in place of
+// a prop no map section, interior or script places (vicerpf refs = its own props typ only), plain flags 0x01000000,
+// txd 0. Order = SS24. Picked to cover each piece's bounding sphere best; the shortfalls are in the 2026-12-14
+// ss24-palette note (a donor sphere smaller than the piece can cull it early at the screen edges).
+const SS24_DONOR: [&str; 9] = [
+    "prefab_am_cargo_ship_m_stern_02",
+    "prefab_am_lifeboatcranes_03",
+    "prefab_am_subs_voltbreaker_01b",
+    "des_bhf_tower_3_collapse_end",
+    "mint_nm33_aph1b_floor_05a",
+    "des_bhf_tower_1_collapse_end",
+    "prefab_am_cargo_ship_cabling_01",
+    "prefab_am_billboard_roof_l_01a",
+    "prefab_am_disrepboat_tarp_long",
+];
+/// Where the donor overrides go (generated/, installed to <VISE folder>\mods\stream\vise_skate\ss24 by install.ps1).
+pub const DONOR_DIR: &str = "mods/stream/vise_skate/ss24";
 #[rustfmt::skip]
 const REJECTED: [(&str, &str); 22] = [
     ("prop_am_racing_ramp_3x5_10deg_01a", "collision bbox z -1.49..2.35 with a ridge across: not a flat ramp as modelled"),
@@ -42,7 +77,7 @@ const REJECTED: [(&str, &str); 22] = [
     ("prop_am_plywood_01a", "a flat sheet on the ground (1 cm)"),
     ("prop_am_fencetech_rail_02_3m", "fence 2.2 m high"),
     ("*funbox* / *halfpipe* / *quarter* (props)", "no such props in the archives (vicerpf find)"),
-    ("ss_24_ground_structure_01* / ss_24_pipe_01 (the skate park own pieces)", "map drawables: no embedded bound (collision lives in the ss_24 *.zbn map files) and no object archetype record in a props _metadata archive: not requestable as objects. The park category uses the props the park places instead"),
+    ("ss_24_ground_structure_01 / ss_24_pipe_02", "the whole park slab (68 x 108 m, 50k collision triangles, its bowl 2.9 m below the origin: hidden under flat ground) / a second pipe the same size as pipe_01. The other ss_24 pieces are in SS24"),
     ("prop_am_bike_ramp_01a", "only 0.15 m high, bound z from -0.09"),
     ("prop_am_con_railings_01h / 01j / 03* / 04a", "stair / post pieces: 1.5 .. 3.7 m tall, not a flat top rail"),
     ("prop_am_fence_rail_01a .. 10a", "fences 1.5 .. 3.5 m high (09b kept as the park piece)"),
@@ -195,6 +230,14 @@ fn archetype(game: &Game, archives: &[Archive], entry: &str, name: &str) -> (Str
         .find(|a| a.label == meta_rpf)
         .and_then(|a| a.entries.iter().find(|e| e.name == key64).and_then(|e| a.read(&game.exe, e).ok()))
         .unwrap_or_default();
+    match arch_box(&data, name) {
+        Some((lo, hi)) => (meta, Some(lo), Some(hi)),
+        None => (meta, None, None),
+    }
+}
+
+/// The archetype record's (bbMin, bbMax) for `name` in a _metadata archetype file.
+fn arch_box(data: &[u8], name: &str) -> Option<(V3, V3)> {
     let key = vicerpf_core::hash::name64(name).to_le_bytes();
     let f = |o: usize| -> Option<f64> { Some(f32::from_le_bytes(data.get(o..o + 4)?.try_into().unwrap()) as f64) };
     let mut i = 0;
@@ -212,12 +255,12 @@ fn archetype(game: &Game, archives: &[Archive], entry: &str, name: &str) -> (Str
             }) && 0.0 < v[9]
                 && v[9] < 100.0;
             if ok {
-                return (meta, Some([v[0], v[1], v[2]]), Some([v[3], v[4], v[5]]));
+                return Some(([v[0], v[1], v[2]], [v[3], v[4], v[5]]));
             }
         }
         i = i0 + 1;
     }
-    (meta, None, None)
+    None
 }
 
 // ---- bound walk ----
@@ -532,42 +575,177 @@ struct Row {
     up: usize,
     down: usize,
     tris: Vec<Tri>, // rounded to 4 decimals (the Python's row 'tris')
+    z: f64,         // z_lift (the model's, or measured for an ss_24 piece)
+    donor: Option<&'static str>, // 2026-12-14: the prop whose drawable vise-vfs replaces with this one (ss_24)
 }
 
 /// One model's row: its drawable found, the bound decoded and measured.
 fn model_row(game: &Game, archives: &[Archive], idx: &Drawables, i: usize, m: &Model) -> Result<Row> {
-    let &(mid, _disp, _group, name, kind, _mat, _why, _z) = m;
-    {
-        let entry = find_entry(idx, name).ok_or_else(|| anyhow!("{mid}: {name} NOT FOUND in the game archives (names list: VICERPF_NAMES or %LOCALAPPDATA%\\vicerpf\\names.txt)"))?;
-        let b = read_entry(game, archives, &entry).ok_or_else(|| anyhow!("{mid}: cannot read {entry}"))?;
-        let roots = zbn::find_embedded(&b, b.len()).map_err(|_| anyhow!("{mid}: {entry}: bound search failed"))?;
-        let Some(&root) = roots.first() else { bail!("{mid}: {name} has no embedded bound: rejected (drawable only)") };
-        let (mut children, mut counts) = (Vec::new(), BTreeMap::new());
-        walk(&b, root, &None, &mut children, &mut counts).map_err(|_| anyhow!("{mid}: {entry}: bound not decoded"))?;
-        let nchildren = children.len();
-        if children.iter().all(|c| c.tris.is_empty()) {
-            bail!("{mid}: {entry}: bound has no triangles (unsupported bound)");
-        }
-        let (tris, st) = build(children)?;
-        if tris.is_empty() {
-            bail!("{mid}: {entry}: bound has no triangles (unsupported bound)");
-        }
-        let all = || tris.iter().flat_map(|t| t.iter());
-        let lo = [0, 1, 2].map(|k| py_min_of(all().map(|v| v[k])));
-        let hi = [0, 1, 2].map(|k| py_max_of(all().map(|v| v[k])));
-        let (meta, alo, ahi) = archetype(game, &archives, &entry, name);
-        let (ax, sgn, acc) = forward_axis(&tris, kind, lo, hi);
-        let prof = top_profile(&tris, lo, hi, ax, sgn);
-        let key = vicerpf_core::hash::name64(name);
-        let up = tris.iter().filter(|t| norm(tri_n(t))[2] > 0.65).count();
-        let down = tris.iter().filter(|t| norm(tri_n(t))[2] < -0.65).count();
-        println!("{mid:<10} {name:<42} 0x{key:016X} {entry:<60}");
-        println!("    bound: root {root:#x}, child types {counts:?} -> {nchildren} children, {} triangles ({up} up-facing, {down} down-facing)", tris.len());
-        println!("    bbox {lo:.3?}..{hi:.3?}; archetype {alo:.3?}..{ahi:.3?} ({meta})");
-        println!("    forward {}{} ({:.2}, {:.2}); top along forward: {prof:?}", if sgn > 0 { '+' } else { '-' }, ['x', 'y'][ax], acc[0], acc[1]);
-        let tris = tris.iter().map(|t| t.map(|v| v.map(|c| py_round_n(c, 4)))).collect();
-        Ok(Row { i, key, entry, meta, alo, ahi, lo, hi, ax, sgn, prof, counts, st, up, down, tris })
+    let &(mid, _disp, _group, name, _kind, _mat, _why, z) = m;
+    let entry = find_entry(idx, name).ok_or_else(|| anyhow!("{mid}: {name} NOT FOUND in the game archives (names list: VICERPF_NAMES or %LOCALAPPDATA%\\vicerpf\\names.txt)"))?;
+    let b = read_entry(game, archives, &entry).ok_or_else(|| anyhow!("{mid}: cannot read {entry}"))?;
+    let roots = zbn::find_embedded(&b, b.len()).map_err(|_| anyhow!("{mid}: {entry}: bound search failed"))?;
+    let Some(&root) = roots.first() else { bail!("{mid}: {name} has no embedded bound: rejected (drawable only)") };
+    let (mut children, mut counts) = (Vec::new(), BTreeMap::new());
+    walk(&b, root, &None, &mut children, &mut counts).map_err(|_| anyhow!("{mid}: {entry}: bound not decoded"))?;
+    let (meta, alo, ahi) = archetype(game, archives, &entry, name);
+    measure(i, m, entry, meta, alo.zip(ahi), children, counts, &format!("root {root:#x}"), z)
+}
+
+/// A row from model-space collision children: built, measured, logged.
+#[allow(clippy::too_many_arguments)]
+fn measure(i: usize, m: &Model, entry: String, meta: String, arch: Option<(V3, V3)>, children: Vec<Child>, counts: BTreeMap<u8, usize>, src: &str, z: f64) -> Result<Row> {
+    let &(mid, _disp, _group, name, kind, _mat, _why, _) = m;
+    let nchildren = children.len();
+    if children.iter().all(|c| c.tris.is_empty()) {
+        bail!("{mid}: {entry}: bound has no triangles (unsupported bound)");
     }
+    let (tris, st) = build(children)?;
+    if tris.is_empty() {
+        bail!("{mid}: {entry}: bound has no triangles (unsupported bound)");
+    }
+    let all = || tris.iter().flat_map(|t| t.iter());
+    let lo = [0, 1, 2].map(|k| py_min_of(all().map(|v| v[k])));
+    let hi = [0, 1, 2].map(|k| py_max_of(all().map(|v| v[k])));
+    let (alo, ahi) = (arch.map(|a| a.0), arch.map(|a| a.1));
+    let (ax, sgn, acc) = forward_axis(&tris, kind, lo, hi);
+    let prof = top_profile(&tris, lo, hi, ax, sgn);
+    let key = vicerpf_core::hash::name64(name);
+    let up = tris.iter().filter(|t| norm(tri_n(t))[2] > 0.65).count();
+    let down = tris.iter().filter(|t| norm(tri_n(t))[2] < -0.65).count();
+    println!("{mid:<10} {name:<42} 0x{key:016X} {entry:<60}");
+    println!("    bound: {src}, child types {counts:?} -> {nchildren} children, {} triangles ({up} up-facing, {down} down-facing)", tris.len());
+    println!("    bbox {lo:.3?}..{hi:.3?}; archetype {alo:.3?}..{ahi:.3?} ({meta})");
+    println!("    forward {}{} ({:.2}, {:.2}); top along forward: {prof:?}", if sgn > 0 { '+' } else { '-' }, ['x', 'y'][ax], acc[0], acc[1]);
+    let tris = tris.iter().map(|t| t.map(|v| v.map(|c| py_round_n(c, 4)))).collect();
+    Ok(Row { i, key, entry, meta, alo, ahi, lo, hi, ax, sgn, prof, counts, st, up, down, tris, z, donor: None })
+}
+
+// ---- 2026-12-14: the ss_24 skate park's own pieces (code/brain/world/skate/notes/2026-12-14-map-piece-copy.md) ----
+/// The park's collision (ss_24_*.zbn, world space; the hi@ tiles hold only part of each piece), its piece placements (ss_24_hd* ymaps) and archetype records
+/// (ss_metadata.rpf ss_24_strm*), read once.
+struct Park {
+    children: Vec<Child>,
+    counts: BTreeMap<u8, usize>,
+    files: Vec<String>,
+    ents: HashMap<&'static str, Vec<(V3, [f64; 4], String)>>,
+    strm: Vec<(String, Vec<u8>)>,
+}
+
+fn park_load(game: &Game, archives: &[Archive]) -> Result<Park> {
+    let meta_rpf = format!("{}/ss_metadata.rpf", parkrails::SUBURBS);
+    let ma = archives.iter().find(|a| a.label == meta_rpf).ok_or_else(|| anyhow!("{meta_rpf} not in the game dump"))?;
+    let mut meta = BTreeMap::new();
+    for e in &ma.entries {
+        let n = game.name(e);
+        if glob("ss_24_*", &n) {
+            meta.insert(n, ma.read(&game.exe, e)?);
+        }
+    }
+    let names: Vec<&'static str> = SS24.iter().map(|m| m.3).collect();
+    let ents = parkrails::find_entities(&meta, &names);
+    let strm = meta.iter().filter(|(n, _)| n.starts_with("ss_24_strm")).map(|(n, d)| (format!("{meta_rpf}/{n}"), d.clone())).collect();
+    let (mut children, mut counts, mut files) = (Vec::new(), BTreeMap::new(), Vec::new());
+    for a in archives {
+        for e in &a.entries {
+            let n = game.name(e);
+            if !glob("ss_24_*.zbn", &n) {
+                continue;
+            }
+            let Ok(b) = a.read(&game.exe, e) else {
+                println!("  ss_24: cannot read {}/{n}", a.label);
+                continue;
+            };
+            let (mut c, mut k) = (Vec::new(), BTreeMap::new());
+            if walk(&b, 0, &None, &mut c, &mut k).is_err() {
+                println!("  ss_24: {}/{n}: bound not decoded (left out)", a.label);
+                continue;
+            }
+            k.into_iter().for_each(|(t, v)| *counts.entry(t).or_default() += v);
+            children.extend(c);
+            files.push(n);
+        }
+    }
+    if children.is_empty() {
+        bail!("no ss_24_*.zbn collision decoded");
+    }
+    println!("ss_24 park: {} collision children from {} ss_24 .zbn ({files:?}); placements found for {} of {} pieces", children.len(), files.len(), ents.len(), SS24.len());
+    Ok(Park { children, counts, files, ents, strm })
+}
+
+/// The park collision inside a piece's archetype box (+ `CUT_PAD`), in its local frame. Mesh (BVH) triangles are cut
+/// one by one; a convex hull, box or tube is kept whole or left out (a part of one would lose its shape).
+const CUT_PAD: f64 = 0.10;
+fn cut(children: &[Child], pos: V3, q: [f64; 4], lo: V3, hi: V3) -> Vec<Child> {
+    // the ymap quaternion turns world into local (parkrails places local -> world with its conjugate)
+    let loc = |v: V3| parkrails::qrot(q, sub(v, pos));
+    let inside = |t: &Tri| t.iter().all(|v| (0..3).all(|k| lo[k] - CUT_PAD <= v[k] && v[k] <= hi[k] + CUT_PAD));
+    let mut out = Vec::new();
+    for c in children {
+        let tris: Vec<Tri> = c.tris.iter().map(|t| t.map(loc)).collect();
+        let tris: Vec<Tri> = if c.kind == Kind::Bvh {
+            tris.into_iter().filter(inside).collect()
+        } else if tris.iter().all(inside) {
+            tris
+        } else {
+            continue;
+        };
+        if !tris.is_empty() {
+            out.push(Child { kind: c.kind, tris, prims: c.prims.map(|(a, b, r, cap)| (loc(a), loc(b), r, cap)) });
+        }
+    }
+    out
+}
+
+/// One ss_24 piece's row: placement, archetype box, the cut collision; z_lift = how far its collision reaches below
+/// the origin (the piece sits on the probed ground).
+#[allow(clippy::too_many_arguments)]
+fn park_row(park: &Park, game: &Game, archives: &[Archive], idx: &Drawables, gen: &Path, i: usize, m: &Model, donor: &'static str) -> Result<Row> {
+    let &(mid, _, _, name, ..) = m;
+    let entry = find_entry(idx, name).ok_or_else(|| anyhow!("{mid}: {name}: no drawable in the game archives"))?;
+    let (virt, size) = archives
+        .iter()
+        .find(|a| entry.rsplit_once('/').is_some_and(|(arch, _)| a.label == arch))
+        .and_then(|a| a.entries.iter().find(|e| e.name == vicerpf_core::hash::name64(name)))
+        .map(|e| (e.virt as usize, e.size as usize))
+        .ok_or_else(|| anyhow!("{mid}: {entry}: no archive entry"))?;
+    let body = read_entry(game, archives, &entry).ok_or_else(|| anyhow!("{mid}: cannot read {entry}"))?;
+    let file = rsc8(body, virt, size).with_context(|| format!("{mid}: {entry}"))?;
+    let place = park.ents.get(name).and_then(|l| l.first()).ok_or_else(|| anyhow!("{mid}: {name}: no placement in the ss_24_hd ymaps"))?;
+    let (meta, (lo, hi)) = park.strm.iter().find_map(|(p, d)| arch_box(d, name).map(|b| (p.clone(), b))).ok_or_else(|| anyhow!("{mid}: {name}: no archetype record in ss_24_strm"))?;
+    let children = cut(&park.children, place.0, place.1, lo, hi);
+    let src = format!("cut from {} ss_24 .zbn at the placement ({:.3?}, quat {:.4?}, {}; {} placement(s))", park.files.len(), place.0, place.1, place.2, park.ents[name].len());
+    let mut r = measure(i, m, entry, meta, Some((lo, hi)), children, park.counts.clone(), &src, 0.0)?;
+    r.z = py_round_n(-r.lo[2], 3);
+    r.key = vicerpf_core::hash::name64(donor);
+    r.donor = Some(donor);
+    let out = gen.join(DONOR_DIR).join(format!("{donor}.zdr"));
+    std::fs::create_dir_all(out.parent().unwrap())?;
+    std::fs::write(&out, &file).with_context(|| format!("writing {}", out.display()))?;
+    println!("    z_lift {:.3}; donor {donor} (0x{:016X}): {} ({} bytes)", r.z, r.key, out.display(), file.len());
+    Ok(r)
+}
+
+/// A drawable entry as a vise-vfs loose stream file: the 16-byte RSC8 header the archive would synthesise
+/// (gen_skateboard_zdr.py rsc8) + the decoded virtual and physical blocks. The TOC words are the block sizes with
+/// version nibbles 0xB / 0x1: every ss_24 .zdr row and the board's carry those [static: ss_merged.rpf toc,
+/// 2026-12-14-ss24-palette/ss24_rsc_flags.txt].
+fn rsc8(mut body: Vec<u8>, virt: usize, size: usize) -> Result<Vec<u8>> {
+    if body.len() == size + 16 && body[..16].iter().all(|&x| x == 0) {
+        body.drain(..16); // archive form: 16 zero lead bytes (zdr.rs)
+    }
+    let phys = body.len().checked_sub(virt).context("entry shorter than its virtual block")?;
+    if virt % 16 != 0 || phys % 16 != 0 || virt == 0 {
+        bail!("block sizes {virt} / {phys} are not 16-byte multiples: not a stored drawable resource");
+    }
+    let (vf, pf) = (virt as u32 | 0xB, phys as u32 | 0x1);
+    let mut f = Vec::with_capacity(16 + body.len());
+    f.extend_from_slice(b"RSC8");
+    f.extend_from_slice(&(0x1F00 | (vf & 0xF) << 4 | (pf & 0xF)).to_le_bytes());
+    f.extend_from_slice(&vf.to_le_bytes());
+    f.extend_from_slice(&pf.to_le_bytes());
+    f.extend_from_slice(&body);
+    Ok(f)
 }
 
 pub fn run(game: &Game, gen: &Path, bin: &Path, prog: &Progress) -> Result<()> {
@@ -575,7 +753,7 @@ pub fn run(game: &Game, gen: &Path, bin: &Path, prog: &Progress) -> Result<()> {
     println!("vise-skate-gen ramp-models {}", pyjson::now());
     // world-label park picks (2026-12-11): appended after CURATED; a pick that fails is skipped, never fatal
     let labels = bin.join("scripts").join(".data").join("world_labels.json");
-    let taken: Vec<&str> = CURATED.iter().map(|c| c.3).collect();
+    let taken: Vec<&str> = CURATED.iter().chain(SS24.iter()).map(|c| c.3).collect();
     let (picks, skipped) = match std::fs::read_to_string(&labels) {
         Ok(l) => read_picks(&l, &std::fs::read_to_string(bin.join("plugins/skate/cache/bounds/names.tsv")).unwrap_or_default(), &taken),
         Err(_) => (Vec::new(), Vec::new()),
@@ -583,11 +761,14 @@ pub fn run(game: &Game, gen: &Path, bin: &Path, prog: &Progress) -> Result<()> {
     println!("park picks: {} from {} ({} skipped)", picks.len(), labels.display(), skipped.len());
     skipped.iter().for_each(|s| println!("  pick skipped: {s}"));
     let mut models: Vec<Model> = CURATED.to_vec();
+    models.extend(SS24);
     models.extend(picks.iter().map(|p| (p.name.as_str(), p.display.as_str(), p.group.as_str(), p.name.as_str(), p.kind, p.mat, p.why.as_str(), 0.0)));
     prog.report(0.0, "opening the archives");
     let archives = game.archives(&[])?;
     let idx = drawables(game, &archives);
     let mut rows = Vec::new();
+    let park = park_load(game, &archives).map_err(|e| println!("  ss_24 pieces skipped: {e}")).ok();
+    let is_park = |i: usize| (CURATED.len()..CURATED.len() + SS24.len()).contains(&i);
     for (i, m) in models.iter().enumerate() {
         prog.report_n(i, models.len(), 5.0, 95.0, &format!("{} ({} / {})", m.0, i + 1, models.len()));
         // the plugin rejects the whole file past these (src/skate_data.hpp kMaxModels / kMaxPerCategory)
@@ -595,7 +776,12 @@ pub fn run(game: &Game, gen: &Path, bin: &Path, prog: &Progress) -> Result<()> {
             println!("  pick skipped: {}: the {} section is full ({MAX_PER_CATEGORY} per section, {MAX_MODELS} in all)", m.0, m.2);
             continue;
         }
-        match model_row(game, &archives, &idx, i, m) {
+        let row = match (&park, is_park(i)) {
+            (Some(p), true) => park_row(p, game, &archives, &idx, gen, i, m, SS24_DONOR[i - CURATED.len()]),
+            (None, true) => continue,
+            _ => model_row(game, &archives, &idx, i, m),
+        };
+        match row {
             Ok(r) => {
                 if i >= CURATED.len() {
                     println!("  pick added: {} -> {}", m.3, m.2);
@@ -620,8 +806,8 @@ pub fn run(game: &Game, gen: &Path, bin: &Path, prog: &Progress) -> Result<()> {
     }
     let mut first = 0u32;
     for r in &rows {
-        let (mid, disp, group, name, kind, mat, _, z) = models[r.i];
-        for x in [mid, disp, group, name] {
+        let (mid, disp, group, name, kind, mat, _, _) = models[r.i];
+        for x in [mid, disp, group, r.donor.unwrap_or(name)] {
             w.str(x);
         }
         w.u64(r.key);
@@ -639,7 +825,7 @@ pub fn run(game: &Game, gen: &Path, bin: &Path, prog: &Progress) -> Result<()> {
         w.u32(first);
         w.u32(r.tris.len() as u32);
         w.u8(CATEGORIES.iter().position(|c| c.0 == group).context("category")? as u8);
-        f4(&mut w, z);
+        f4(&mut w, r.z);
         first += r.tris.len() as u32;
     }
     let data = gen.join("data");
@@ -651,17 +837,18 @@ pub fn run(game: &Game, gen: &Path, bin: &Path, prog: &Progress) -> Result<()> {
     let accepted = rows
         .iter()
         .map(|r| {
-            let (mid, disp, group, name, kind, mat, why, z) = models[r.i];
+            let (mid, disp, group, name, kind, mat, why, _) = models[r.i];
             let st = &r.st;
             J::O(vec![
                 ("id".into(), s(mid)),
                 ("display".into(), s(disp)),
                 ("group".into(), s(group)),
-                ("name".into(), s(name)),
+                ("name".into(), s(r.donor.unwrap_or(name))),
+                ("drawable".into(), s(name)),
                 ("kind".into(), s(kind)),
                 ("material".into(), J::Int(mat as i128)),
                 ("why".into(), s(why)),
-                ("z_lift".into(), J::F(z)),
+                ("z_lift".into(), J::F(r.z)),
                 ("key".into(), J::Int(r.key as i128)),
                 ("key_hex".into(), J::S(format!("0x{:016X}", r.key))),
                 ("entry".into(), s(&r.entry)),
@@ -736,5 +923,38 @@ mod tests {
         assert_eq!((p[0].name.as_str(), p[0].display.as_str(), p[0].group.as_str(), p[0].kind, p[0].mat), ("bridge_a", "Drawbridge", "rails", "rail", 55));
         assert_eq!((p[1].name.as_str(), p[1].display.as_str(), p[1].kind, p[1].mat), ("prop_am_rub_litter_33a", "prop_am_rub_litter_33a", "ledge", 1));
         assert_eq!(skipped.len(), 5, "{skipped:?}"); // static, unknown key, dup, curated, bad category
+    }
+
+    #[test]
+    fn rsc8_header_matches_the_board_toc_words() {
+        // the board drawable's TOC words are 0x7A5B / 0xD841 for blocks of 0x7A50 / 0xD840 bytes (gen_skateboard_zdr.py)
+        let f = rsc8(vec![7u8; 0x7A50 + 0xD840], 0x7A50, 0x7A50 + 0xD840).unwrap();
+        let w = |o: usize| u32::from_le_bytes(f[o..o + 4].try_into().unwrap());
+        assert_eq!((&f[..4], w(4), w(8), w(12), f.len()), (&b"RSC8"[..], 0x1FB1, 0x7A5B, 0xD841, 16 + 0x7A50 + 0xD840));
+        let lead = [vec![0u8; 16], vec![7u8; 0x20]].concat();
+        assert_eq!(rsc8(lead, 0x10, 0x20).unwrap().len(), 16 + 0x20, "16 zero lead bytes are dropped");
+        assert!(rsc8(vec![7u8; 0x18], 0x10, 0x18).is_err(), "a physical block of 8 bytes is not a resource");
+    }
+
+    #[test]
+    fn cut_keeps_whole_tris_in_the_local_box() {
+        let t = |a: V3| -> Tri { [a, add(a, [0.5, 0.0, 0.0]), add(a, [0.0, 0.5, 0.0])] };
+        let pos = [100.0, 200.0, 2.0];
+        let bvh = Child { kind: Kind::Bvh, tris: vec![t([100.0, 200.0, 2.0]), t([100.8, 200.0, 2.0]), t([90.0, 200.0, 2.0])], prims: None };
+        let straddle = Child { kind: Kind::Box, tris: vec![t([100.0, 200.0, 2.0]), t([101.0, 200.0, 2.0])], prims: None };
+        let (lo, hi) = ([-1.0, -1.0, -1.0], [1.0, 1.0, 1.0]);
+        let out = cut(&[bvh, straddle], pos, [0.0, 0.0, 0.0, 1.0], lo, hi);
+        assert_eq!(out.len(), 1, "the box child crossing the edge is left out whole");
+        assert_eq!(out[0].tris.len(), 1, "the BVH triangle reaching x 1.3 and the far one are cut");
+        assert_eq!(out[0].tris[0][0], [0.0, 0.0, 0.0]);
+        // ymap quaternion of a +90 deg yaw placement (world = qrot(conj q, local)): world +y -> local +x
+        let h = std::f64::consts::FRAC_1_SQRT_2;
+        let q = [0.0, 0.0, -h, h];
+        let one = Child { kind: Kind::Bvh, tris: vec![t([100.0, 200.5, 2.0])], prims: None };
+        let back = parkrails::qrot(parkrails::qconj(q), [0.5, 0.0, 0.0]);
+        assert!((back[1] - 0.5).abs() < 1e-9 && back[0].abs() < 1e-9);
+        let out = cut(&[one], pos, q, lo, hi);
+        let v = out[0].tris[0][0];
+        assert!((v[0] - 0.5).abs() < 1e-9 && v[1].abs() < 1e-9, "{v:?}");
     }
 }

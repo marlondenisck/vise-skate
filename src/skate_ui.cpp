@@ -352,7 +352,7 @@ bool open_menu(bool skating, State::List which, int hl) {
         for (int i = 0, r = 0; i < ramps::model_count() && r < kMaxRows; ++i) {
             if (ramps::model_category(i) != cat) continue;
             std::snprintf(s.model_rows[r], sizeof(s.model_rows[r]), "%s%s", ramps::model_display(i),
-                          i == ramps::model_selected() ? " (current)" : "");
+                          i == ramps::model_selected() ? " (current)" : ramps::model_failed(i) ? " (unavailable)" : "");
             add(s.model_rows[r], Pick::none, i);
             ++r;
         }

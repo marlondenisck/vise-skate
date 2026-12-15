@@ -20,6 +20,7 @@
 #                                                          repo's (with those three set)
 #   plugins\skate\SkateVRuntime.dll                        runtime\target\release (setup.ps1 step 2, cargo)
 #   mods\stream\vise_skate\mint_skateboards_dsp_01a.zdr    generated\ (vise-vfs loose file: the board model)
+#   mods\stream\vise_skate\ss24\*.zdr                   generated\ (2026-12-14: the ss_24 park pieces over their donor props)
 #   plugins\skate\data\skate_previews.bin, ramp_models.bin, park_rails.bin   generated\data (setup.ps1 step 3; the
 #                                                          plugin reads them at startup, ini data_dir; 2026-12-09)
 #   plugins\skate\worldcache\..., rails\prebake\..., cache\bounds\...   generated\world (only with setup.ps1 -WorldData)
@@ -74,7 +75,9 @@ $entries = @(
 $trees = @(
     @{ Src = "$gen\world\worldcache"; Dst = 'plugins\skate\worldcache' },
     @{ Src = "$gen\world\rails_prebake"; Dst = 'plugins\skate\rails\prebake' },
-    @{ Src = "$gen\world\bounds"; Dst = 'plugins\skate\cache\bounds' }
+    @{ Src = "$gen\world\bounds"; Dst = 'plugins\skate\cache\bounds' },
+    # 2026-12-14: the ss_24 park pieces' drawables over their donor props (vise-skate-gen ramp-models; read at start)
+    @{ Src = "$gen\mods\stream\vise_skate\ss24"; Dst = 'mods\stream\vise_skate\ss24' }
 )
 foreach ($t in $trees) {
     if (-not (Test-Path $t.Src)) { continue }

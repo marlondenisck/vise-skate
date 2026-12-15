@@ -613,7 +613,7 @@ void spawn_selected(const char* why) {
     if (!s.cfg.snap_ground && gs > 0) z = std::round(z/gs)*gs;
     const uint32_t id = ramps::add(m, x, y, z, h, why);
     if (!id) {
-        flash("Can't place (limit?)");
+        flash(ramps::model_failed(m) ? "Not available (failed to load)" : "Can't place (limit?)");
         return;
     }
     ++s.spawned;
@@ -1229,6 +1229,7 @@ void legend(hud_overlay::LegendIn& li) {
         for (int i = 0; i < n && e.nitems < static_cast<int>(std::size(e.items)); ++i) {
             std::snprintf(e.items[e.nitems].text, sizeof(e.items[e.nitems].text), "%s", ramps::model_display(ms[i]));
             e.items[e.nitems].cur = holding && ms[i] == s.g.model;
+            e.items[e.nitems].dim = ramps::model_failed(ms[i]);  // 2026-12-14: failed to create this session
             ++e.nitems;
         }
         e.sel = sel;

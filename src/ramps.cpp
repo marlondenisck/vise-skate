@@ -23,6 +23,7 @@
 #include <fstream>
 #include <iterator>
 #include <sstream>
+#include <string_view>
 
 namespace ramps {
 namespace {
@@ -33,6 +34,7 @@ constexpr uint64_t REQUEST_MODEL = 0x9DB903CF05D701C5ull;                  // u6
 constexpr uint64_t HAS_MODEL_LOADED = 0x622A2E49ED7C4747ull;               // u64 -> b
 constexpr uint64_t SET_MODEL_AS_NO_LONGER_NEEDED = 0xD742B065B5269106ull;  // u64 ->
 constexpr uint64_t IS_MODEL_IN_CDIMAGE = 0x8E930071290C4928ull;            // u64 -> b
+constexpr uint64_t IS_MODEL_VALID = 0xF848F103C6D37271ull;                 // u64 -> b (board.cpp)
 constexpr uint64_t GET_MODEL_DIMENSIONS = 0x2FAB58182347222Aull;           // u64, ptr v3, ptr v3 (16-aligned)
 constexpr uint64_t DELETE_OBJECT = 0x78DD3D9C6CE6EBD9ull;                  // ptr to 16-aligned handle
 constexpr uint64_t DELETE_ENTITY = 0x42E65B68B32C7387ull;                  // ptr to 16-aligned handle
@@ -148,6 +150,14 @@ struct State {
     board::SpawnJob jobs[kJobs];
     bool job_used[kJobs] = {};
     std::vector<int> orphans;  // job slots whose placement went away (the object is deleted when the task finishes)
+    // 2026-12-14 donors: per model, its vise-vfs override (<bin>\mods\stream\vise_skate\ss24\<name>.zdr) state
+    enum class Vfs : uint8_t { unchecked, plain, wait, good, bad };
+    Vfs vfs[ramp_data::kMaxModels] = {};
+    char vfs_kind[ramp_data::kMaxModels][24] = {};  // the last "[vise-vfs] [stream:<kind>]" about the file
+    ULONGLONG vfs_since[ramp_data::kMaxModels] = {};
+    std::wstring bin;          // the VISE folder (the ini is <bin>\plugins\vise-skate.ini)
+    uint64_t log_off = 0;      // vise.log bytes read
+    ULONGLONG next_scan = 0;
     std::vector<Pending> pending;           // deletes awaiting the next-tick readback
     Op op = Op::place;
     bool op_pending = false;
@@ -662,14 +672,21 @@ void drop_entity(Placed& p, const char* why) {
     p.tris.clear();
 }
 
-void fail(Placed& p, const char* why, bool job_leaked = false) {
+// model_bad (2026-12-14): the model itself won't create (not valid / not loaded / refused): logged once, the model is
+// greyed out in the palettes and never tried again this session (no retry loop). Otherwise retried in ramps_retry_ms.
+void fail(Placed& p, const char* why, bool job_leaked = false, bool model_bad = false) {
     State& s = S();
     ++s.failed;
-    RLOGW("#%u '%s' (%s): %s -> retry in %d s", p.id, kModels[p.model].id, kModels[p.model].name, why,
-          s.cfg.retry_ms / 1000);
+    if (model_bad)
+        RLOGW("#%u '%s' (%s 0x%016llX): %s -> greyed out, not tried again this session", p.id, kModels[p.model].id,
+              kModels[p.model].name, static_cast<unsigned long long>(kModels[p.model].key), why);
+    else
+        RLOGW("#%u '%s' (%s): %s -> retry in %d s", p.id, kModels[p.model].id, kModels[p.model].name, why,
+              s.cfg.retry_ms / 1000);
     if (p.st == St::model) model_void(nh::SET_MODEL_AS_NO_LONGER_NEEDED, kModels[p.model].key, "SET_MODEL_AS_NO_LONGER_NEEDED");
     p.st = St::failed;
-    p.retry_at = GetTickCount64() + static_cast<ULONGLONG>(s.cfg.retry_ms);
+    p.retry_at = model_bad ? ~0ull : GetTickCount64() + static_cast<ULONGLONG>(s.cfg.retry_ms);
+    if (model_bad) s.bad_model[p.model] = true;
     job_release(p.job, job_leaked);
 }
 
@@ -678,8 +695,12 @@ void spawn_step(Placed& p) {
     const ramp_data::Model& md = kModels[p.model];
     const ULONGLONG now = GetTickCount64();
     if (p.st == St::model) {
+        // 2026-12-14: before the first REQUEST_MODEL (VISE Menu's gate): a map archetype (ss_24 park pieces) is only
+        // registered while its map file is streamed in; this fails in one tick instead of a load timeout
+        if (p.ticks == 0 && !model_bool(nh::IS_MODEL_VALID, md.key, "IS_MODEL_VALID"))
+            return fail(p, "IS_MODEL_VALID false (archetype not registered here)", false, true);
         ++p.ticks;
-        if (p.ticks > s.cfg.load_ticks) return fail(p, "model not loaded in time (ini ramps_load_ticks)");
+        if (p.ticks > s.cfg.load_ticks) return fail(p, "model not loaded in time (ini ramps_load_ticks)", false, true);
         if (now >= p.next_request) {
             p.next_request = now + 500;
             model_void(nh::REQUEST_MODEL, md.key, "REQUEST_MODEL");
@@ -730,10 +751,10 @@ void spawn_step(Placed& p) {
         board::SpawnJob& j = s.jobs[p.job];
         const board::SpawnRes r = board::spawn_poll(j, h, why);
         if (r == board::SpawnRes::pending) return;
-        if (r == board::SpawnRes::failed) return fail(p, why, j.frames >= 300);  // timed out: left pinned, slot kept
+        if (r == board::SpawnRes::failed) return fail(p, why, j.frames >= 300, true);  // timed out: left pinned, slot kept
         job_release(p.job, false);
         p.ent = h;
-        if (!exists(h)) return fail(p, "DOES_ENTITY_EXIST false right after the task");
+        if (!exists(h)) return fail(p, "DOES_ENTITY_EXIST false right after the task", false, true);
         const uint64_t got = ent_model(h);
         p.st = St::live;
         ++s.created;
@@ -743,6 +764,90 @@ void spawn_step(Placed& p) {
               static_cast<unsigned long long>(got), got == md.key ? "ok" : "MISMATCH",
               static_cast<unsigned long long>(p.program));
     }
+}
+
+// ---- 2026-12-14 donor archetypes (ss_24 park pieces) ----
+// vise.log lines "[vise-vfs] [stream:<kind>] ...<name>.zdr" for every model, recorded before its first spawn too (the last kind
+// wins). Only the bytes added since the last scan are read; the log is rewritten at each game start.
+void vfs_scan() {
+    State& s = S();
+    const std::wstring path = s.bin + L"\\vise.log";
+    HANDLE h = CreateFileW(path.c_str(), GENERIC_READ, FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE, nullptr,
+                           OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, nullptr);
+    if (h == INVALID_HANDLE_VALUE) return;
+    LARGE_INTEGER size{};
+    std::string buf;
+    if (GetFileSizeEx(h, &size)) {
+        const uint64_t end = static_cast<uint64_t>(size.QuadPart);
+        if (end < s.log_off) s.log_off = 0;
+        buf.resize(static_cast<size_t>(std::min<uint64_t>(end - s.log_off, 64ull << 20)));
+        LARGE_INTEGER at{};
+        at.QuadPart = static_cast<LONGLONG>(s.log_off);
+        DWORD got = 0;
+        if (buf.empty() || !SetFilePointerEx(h, at, nullptr, FILE_BEGIN) ||
+            !ReadFile(h, buf.data(), static_cast<DWORD>(buf.size()), &got, nullptr))
+            got = 0;
+        buf.resize(got);
+    }
+    CloseHandle(h);
+    const size_t last_nl = buf.rfind('\n');
+    if (last_nl == std::string::npos) return;
+    s.log_off += last_nl + 1;
+    for (size_t p = 0; p <= last_nl;) {
+        const size_t e = buf.find('\n', p);
+        const std::string_view line(buf.data() + p, e - p);
+        p = e + 1;
+        const size_t k = line.find("[vise-vfs] [stream:");
+        const size_t b = k == std::string_view::npos ? k : line.find(']', k + 19);
+        if (b == std::string_view::npos || b - (k + 19) >= sizeof(s.vfs_kind[0])) continue;
+        for (int m = 0; m < kModelCount; ++m) {
+            const std::string file = std::string(kModels[m].name) + ".zdr";
+            if (line.find(file) == std::string_view::npos) continue;
+            std::memcpy(s.vfs_kind[m], line.data() + k + 19, b - (k + 19));
+            s.vfs_kind[m][b - (k + 19)] = 0;
+        }
+    }
+}
+
+// A model whose drawable vise-vfs serves in place of a donor prop is requested only after vise-vfs bound the file: a
+// request first would load the stock prop and vise-vfs would then skip the override for the session
+// (2026-12-10-ztyp-custom-board.md). False while waiting; a skipped or failed bind (or none in 120 s) greys the model
+// out through fail(model_bad). Models without an override file are not affected.
+bool donor_ready(Placed& p) {
+    State& s = S();
+    const int m = p.model;
+    const ramp_data::Model& md = kModels[m];
+    const ULONGLONG now = GetTickCount64();
+    if (s.vfs[m] == State::Vfs::unchecked) {
+        const std::string n = md.name;
+        const std::wstring f = s.bin + L"\\mods\\stream\\vise_skate\\ss24\\" + std::wstring(n.begin(), n.end()) + L".zdr";
+        const bool donor = GetFileAttributesW(f.c_str()) != INVALID_FILE_ATTRIBUTES;
+        s.vfs[m] = donor ? State::Vfs::wait : State::Vfs::plain;
+        s.vfs_since[m] = now;
+        if (donor) RLOGI("'%s': drawable served by vise-vfs over the donor %s (%ls): waiting for vise-vfs to bind it",
+                         md.id, md.name, f.c_str());
+    }
+    if (s.vfs[m] != State::Vfs::wait) return s.vfs[m] != State::Vfs::bad;
+    if (now >= s.next_scan) {
+        s.next_scan = now + 1000;
+        vfs_scan();
+    }
+    const char* k = s.vfs_kind[m];
+    char why[96];
+    if (!std::strcmp(k, "replaced_late") || !std::strcmp(k, "intercepted_at_mount") || !std::strcmp(k, "bound")) {
+        s.vfs[m] = State::Vfs::good;
+        RLOGI("'%s': vise-vfs %s %s.zdr after %llu ms: requesting it", md.id, k, md.name, now - s.vfs_since[m]);
+        return true;
+    }
+    if (k[0])  // "" = nothing logged about the file yet
+        std::snprintf(why, sizeof(why), "vise-vfs %s for %s.zdr: the stock donor prop would show", k, md.name);
+    else if (now - s.vfs_since[m] > 120000)
+        std::snprintf(why, sizeof(why), "vise-vfs logged nothing about %s.zdr in 120 s", md.name);
+    else
+        return false;
+    s.vfs[m] = State::Vfs::bad;
+    fail(p, why, false, true);
+    return false;
 }
 
 void begin_spawn(Placed& p) {
@@ -901,6 +1006,12 @@ void init(const vise_host_api_v1* host, const std::wstring& ini, const std::wstr
     s.sel = std::max(model_index(c.model), 0);
     s.path = skate_dir + L"\\ramps.json";
     s.dir = skate_dir;  // 2026-12-09 forge: the layouts folder lives here
+    {  // <bin>\plugins\vise-skate.ini -> <bin> (as board.cpp's vise.log path)
+        const size_t a = ini.find_last_of(L"\\/");
+        const std::wstring dir = a == std::wstring::npos ? std::wstring(L".") : ini.substr(0, a);
+        const size_t b = dir.find_last_of(L"\\/");
+        s.bin = b == std::wstring::npos ? dir : dir.substr(0, b);
+    }
     std::string list;
     uint32_t tris = 0;
     for (int i = 0; i < kModelCount; ++i) {
@@ -997,8 +1108,8 @@ bool tick(const vise::NativeHandle& ped, float qx, float qy) {
         int best = -1;
         float bd = s.cfg.stream_in;
         for (int i = 0; i < static_cast<int>(s.placed.size()); ++i) {
-            const Placed& p = s.placed[static_cast<size_t>(i)];
-            if (p.st != St::absent || s.bad_model[p.model]) continue;
+            Placed& p = s.placed[static_cast<size_t>(i)];
+            if (p.st != St::absent || s.bad_model[p.model] || !donor_ready(p)) continue;  // donor: wait for vise-vfs
             const float d = stream_distance(p);
             if (d < bd) bd = d, best = i;
         }
@@ -1162,6 +1273,7 @@ int category_count() { return static_cast<int>(ramp_data::table().categories.siz
 const char* category_name(int c) { return c >= 0 && c < category_count() ? ramp_data::table().categories[static_cast<size_t>(c)].display : "?"; }
 int model_category(int m) { return m >= 0 && m < kModelCount ? kModels[m].category : -1; }
 float model_z_lift(int m) { return m >= 0 && m < kModelCount ? kModels[m].z_lift : 0.0f; }
+bool model_failed(int m) { return m >= 0 && m < kModelCount && S().bad_model[m]; }
 void model_box(int m, float lo[3], float hi[3]) {
     for (int k = 0; k < 3; ++k) {
         lo[k] = m >= 0 && m < kModelCount ? kModels[m].lo[k] : 0.0f;

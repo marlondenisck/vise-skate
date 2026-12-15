@@ -1,5 +1,8 @@
 """vise-skate placeable ramps: GTA VI prop models with their exact collision as static triangles (2026-12-09 ramps).
 
+2026-12-14: the ss_24 skate park pieces (their collision cut from the park .zbn, served over donor props by vise-vfs) are
+written by `vise-skate-gen ramp-models` only; this Python fallback leaves them out.
+
 Game-derived data (GTA VI 1.0.2.1 archives): model names, name64 keys, archetype boxes and the collision triangles
 decoded from each model's own bound. For the repo audit: data read from the game, not our content; it is written into
 generated/ only: the runtime data file generated/data/ramp_models.bin (the plugin loads it at startup, 2026-12-09

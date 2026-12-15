@@ -74,6 +74,7 @@ int category_count();                     // no natives
 const char* category_name(int c);         // no natives
 int model_category(int m);                // no natives
 float model_z_lift(int m);                // origin height above the probed ground on placement (no natives)
+bool model_failed(int m);                 // 2026-12-14: the model failed to create this session (greyed out; no natives)
 void model_box(int m, float lo[3], float hi[3]);  // collision bbox, model space (no natives)
 void model_fwd(int m, int& axis, int& sign);      // the axis lined up with a facing (no natives)
 
