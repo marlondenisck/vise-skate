@@ -672,21 +672,27 @@ void drop_entity(Placed& p, const char* why) {
     p.tris.clear();
 }
 
-// model_bad (2026-12-14): the model itself won't create (not valid / not loaded / refused): logged once, the model is
-// greyed out in the palettes and never tried again this session (no retry loop). Otherwise retried in ramps_retry_ms.
-void fail(Placed& p, const char* why, bool job_leaked = false, bool model_bad = false) {
+// 2026-12-14: retry = transient, retried in ramps_retry_ms. placement = a load or create-task timeout: this placement
+// stops (no retry loop) but the model stays placeable, so the next placement tries again. model = the model itself won't
+// create (not valid, refused, donor not bound): logged once, greyed out in the palettes, not tried again this session.
+enum class Give { retry, placement, model };
+
+void fail(Placed& p, const char* why, bool job_leaked = false, Give give = Give::retry) {
     State& s = S();
     ++s.failed;
-    if (model_bad)
+    if (give == Give::model)
         RLOGW("#%u '%s' (%s 0x%016llX): %s -> greyed out, not tried again this session", p.id, kModels[p.model].id,
               kModels[p.model].name, static_cast<unsigned long long>(kModels[p.model].key), why);
+    else if (give == Give::placement)
+        RLOGW("#%u '%s' (%s): %s -> this placement stops; place the piece again to retry", p.id, kModels[p.model].id,
+              kModels[p.model].name, why);
     else
         RLOGW("#%u '%s' (%s): %s -> retry in %d s", p.id, kModels[p.model].id, kModels[p.model].name, why,
               s.cfg.retry_ms / 1000);
     if (p.st == St::model) model_void(nh::SET_MODEL_AS_NO_LONGER_NEEDED, kModels[p.model].key, "SET_MODEL_AS_NO_LONGER_NEEDED");
     p.st = St::failed;
-    p.retry_at = model_bad ? ~0ull : GetTickCount64() + static_cast<ULONGLONG>(s.cfg.retry_ms);
-    if (model_bad) s.bad_model[p.model] = true;
+    p.retry_at = give == Give::retry ? GetTickCount64() + static_cast<ULONGLONG>(s.cfg.retry_ms) : ~0ull;
+    if (give == Give::model) s.bad_model[p.model] = true;
     job_release(p.job, job_leaked);
 }
 
@@ -698,9 +704,10 @@ void spawn_step(Placed& p) {
         // 2026-12-14: before the first REQUEST_MODEL (VISE Menu's gate): a map archetype (ss_24 park pieces) is only
         // registered while its map file is streamed in; this fails in one tick instead of a load timeout
         if (p.ticks == 0 && !model_bool(nh::IS_MODEL_VALID, md.key, "IS_MODEL_VALID"))
-            return fail(p, "IS_MODEL_VALID false (archetype not registered here)", false, true);
+            return fail(p, "IS_MODEL_VALID false (archetype not registered here)", false, Give::model);
         ++p.ticks;
-        if (p.ticks > s.cfg.load_ticks) return fail(p, "model not loaded in time (ini ramps_load_ticks)", false, true);
+        if (p.ticks > s.cfg.load_ticks)
+            return fail(p, "model not loaded in time (ini ramps_load_ticks)", false, Give::placement);
         if (now >= p.next_request) {
             p.next_request = now + 500;
             model_void(nh::REQUEST_MODEL, md.key, "REQUEST_MODEL");
@@ -751,10 +758,13 @@ void spawn_step(Placed& p) {
         board::SpawnJob& j = s.jobs[p.job];
         const board::SpawnRes r = board::spawn_poll(j, h, why);
         if (r == board::SpawnRes::pending) return;
-        if (r == board::SpawnRes::failed) return fail(p, why, j.frames >= 300, true);  // timed out: left pinned, slot kept
+        if (r == board::SpawnRes::failed) {  // timed out: left pinned, slot kept; refused: the model is bad
+            const bool timed_out = j.frames >= 300;
+            return fail(p, why, timed_out, timed_out ? Give::placement : Give::model);
+        }
         job_release(p.job, false);
         p.ent = h;
-        if (!exists(h)) return fail(p, "DOES_ENTITY_EXIST false right after the task", false, true);
+        if (!exists(h)) return fail(p, "DOES_ENTITY_EXIST false right after the task", false, Give::placement);
         const uint64_t got = ent_model(h);
         p.st = St::live;
         ++s.created;
@@ -812,7 +822,7 @@ void vfs_scan() {
 // A model whose drawable vise-vfs serves in place of a donor prop is requested only after vise-vfs bound the file: a
 // request first would load the stock prop and vise-vfs would then skip the override for the session
 // (2026-12-10-ztyp-custom-board.md). False while waiting; a skipped or failed bind (or none in 120 s) greys the model
-// out through fail(model_bad). Models without an override file are not affected.
+// out through fail(Give::model), and so does an ss24_ row whose override file is missing. Other models are not affected.
 bool donor_ready(Placed& p) {
     State& s = S();
     const int m = p.model;
@@ -822,8 +832,14 @@ bool donor_ready(Placed& p) {
         const std::string n = md.name;
         const std::wstring f = s.bin + L"\\mods\\stream\\vise_skate\\ss24\\" + std::wstring(n.begin(), n.end()) + L".zdr";
         const bool donor = GetFileAttributesW(f.c_str()) != INVALID_FILE_ATTRIBUTES;
-        s.vfs[m] = donor ? State::Vfs::wait : State::Vfs::plain;
         s.vfs_since[m] = now;
+        if (!donor && !std::strncmp(md.id, "ss24_", 5)) {  // its override is missing: the stock donor would show
+            s.vfs[m] = State::Vfs::bad;
+            fail(p, "override file missing (install skipped mods\\stream\\vise_skate\\ss24?): the stock donor would show",
+                 false, Give::model);
+            return false;
+        }
+        s.vfs[m] = donor ? State::Vfs::wait : State::Vfs::plain;
         if (donor) RLOGI("'%s': drawable served by vise-vfs over the donor %s (%ls): waiting for vise-vfs to bind it",
                          md.id, md.name, f.c_str());
     }
@@ -846,7 +862,7 @@ bool donor_ready(Placed& p) {
     else
         return false;
     s.vfs[m] = State::Vfs::bad;
-    fail(p, why, false, true);
+    fail(p, why, false, Give::model);
     return false;
 }
 

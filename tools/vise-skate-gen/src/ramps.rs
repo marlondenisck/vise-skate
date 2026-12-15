@@ -46,16 +46,17 @@ const SS24: [(&str, &str, &str, &str, &str, u8, &str, f64); 9] = [
 ];
 // 2026-12-14 donor archetypes (code/brain/world/skate/notes/2026-12-14-map-piece-probe-result.md route C): the ss_24
 // archetypes exist only while the park's map typ is loaded, so each piece's drawable is served by vise-vfs in place of
-// a prop no map section, interior or script places (vicerpf refs = its own props typ only), plain flags 0x01000000,
-// txd 0. Order = SS24. Picked to cover each piece's bounding sphere best; the shortfalls are in the 2026-12-14
-// ss24-palette note (a donor sphere smaller than the piece can cull it early at the screen edges).
+// a prop no map section, interior or script places (vicerpf refs = its own props typ only), txd 0, never a des_*
+// destruction prop (a scripted sequence could load it; 2026-12-14 safety review). Order = SS24. Picked to cover each
+// piece's bounding sphere best; the shortfalls are in the 2026-12-14 ss24-palette note (a donor sphere smaller than
+// the piece can cull it early at the screen edges; D and F fall short by 14.4 / 10.6 m).
 const SS24_DONOR: [&str; 9] = [
     "prefab_am_cargo_ship_m_stern_02",
     "prefab_am_lifeboatcranes_03",
     "prefab_am_subs_voltbreaker_01b",
-    "des_bhf_tower_3_collapse_end",
+    "mint_prefab_cabin_03a",
     "mint_nm33_aph1b_floor_05a",
-    "des_bhf_tower_1_collapse_end",
+    "tl_disrepboat_base_02",
     "prefab_am_cargo_ship_cabling_01",
     "prefab_am_billboard_roof_l_01a",
     "prefab_am_disrepboat_tarp_long",
@@ -767,6 +768,8 @@ pub fn run(game: &Game, gen: &Path, bin: &Path, prog: &Progress) -> Result<()> {
     let archives = game.archives(&[])?;
     let idx = drawables(game, &archives);
     let mut rows = Vec::new();
+    // a donor reassigned since the last run must not leave its old override behind (install.ps1 copies the folder)
+    let _ = std::fs::remove_dir_all(gen.join(DONOR_DIR));
     let park = park_load(game, &archives).map_err(|e| println!("  ss_24 pieces skipped: {e}")).ok();
     let is_park = |i: usize| (CURATED.len()..CURATED.len() + SS24.len()).contains(&i);
     for (i, m) in models.iter().enumerate() {

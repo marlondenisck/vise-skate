@@ -87,6 +87,11 @@ foreach ($t in $trees) {
         "$($_.FullName)|$(if ($rel) { Join-Path $t.Dst $rel } else { $t.Dst })"
     })
 }
+# 2026-12-14: an installed ss24 override the generator no longer writes (donor reassigned) would keep replacing that
+# prop in every session: it is moved to the backup (read at game start, so not while the game runs)
+$ss24Src = "$gen\mods\stream\vise_skate\ss24"; $ss24Dst = "$bin\mods\stream\vise_skate\ss24"
+$stale = @(if ((Test-Path $ss24Src) -and (Test-Path $ss24Dst)) {
+    Get-ChildItem $ss24Dst -Filter *.zdr -File | Where-Object { -not (Test-Path (Join-Path $ss24Src $_.Name)) } })
 
 # What would be installed. The ini goes in when its text differs from the installed one (not by file time).
 $todo = @()
@@ -118,13 +123,15 @@ if ($WhatIf) {
     $sameShown | ForEach-Object { Write-Host "  identical, skipped  $_" }
     if ($same.Count -gt $sameShown.Count) { Write-Host "  identical, skipped  + $($same.Count - $sameShown.Count) world data files" }
 }
-if (-not $todo) { Write-Host "Nothing to install into ${bin}: every file is identical."; return }
+if (-not $todo -and -not $stale) { Write-Host "Nothing to install into ${bin}: every file is identical."; return }
 
 $running = Test-ViseRunning $bin
-$needRestart = @(if ($running) { $todo | Where-Object { (Split-Path $_.Dst -Leaf) -ne 'vise-skate.asi' } })
+$needRestart = @(if ($running) { $todo | Where-Object { (Split-Path $_.Dst -Leaf) -ne 'vise-skate.asi' } }) +
+    @(if ($running) { $stale | ForEach-Object { [pscustomobject]@{ Dst = "$($_.FullName) (stale, to remove)" } } })
 if ($WhatIf) {
     Write-Host "Would install into ${bin}:"
     $todo | ForEach-Object { Write-Host "  $($_.Src) -> $($_.Dst)" }
+    $stale | ForEach-Object { Write-Host "  remove stale override  $($_.FullName)" }
     if ($needRestart) { Write-Host "The game is running: a real install would refuse ($($needRestart.Count) file(s) are only read at game start)." }
     return
 }
@@ -152,6 +159,10 @@ foreach ($t in $todo) {
     New-Item -ItemType Directory -Force (Split-Path $t.Dst) | Out-Null
     Copy-Item $t.Src $t.Dst -Force
     $i++
+}
+foreach ($f in $stale) {
+    New-Item -ItemType Directory -Force $backup | Out-Null; Move-Item $f.FullName $backup -Force
+    Write-Host "Removed a stale ss24 override (moved to $backup): $($f.FullName)"
 }
 # 2026-12-10: 0.10.0-exp put the board on mint_counter_deli_04a.zdr (reverted: that counter is placed in the world)
 $old = "$bin\mods\stream\vise_skate\mint_counter_deli_04a.zdr"
