@@ -799,7 +799,7 @@ void run(const TickIn& in) {
     DWORD owner = 0;
     GetWindowThreadProcessId(GetForegroundWindow(), &owner);
     const bool focused = owner == GetCurrentProcessId();
-    auto key = [&](int vk){ return focused && (GetAsyncKeyState(vk) & 0x8000); };
+    auto key = [&](int vk){ return focused && !in.vise_open && (GetAsyncKeyState(vk) & 0x8000); };
     uint16_t b=static_cast<uint16_t>(s.tools.update(p.buttons,p.left_trigger,p.right_trigger,
         focused && p.connected && !s.menu && !(s.latched&kR3)));
     const auto& tool=s.tools;
@@ -824,7 +824,7 @@ void run(const TickIn& in) {
     if (key(VK_RIGHT)) b |= kRight;
     if (key(VK_TAB)) b |= kBack;
     if (key(VK_ESCAPE)||key(VK_BACK)) b |= kB;
-    if (key(VK_RETURN) || key(VK_INSERT)) b |= kA;
+    if (key(VK_RETURN)) b |= kA;  // 2026-12-14 (user): not Insert (it opens VISE Menu)
     if (key(VK_SPACE)) b|=kA;
     if(s.menu && key(VK_LBUTTON))b|=kA;
     if(s.menu)s.zooming=false;

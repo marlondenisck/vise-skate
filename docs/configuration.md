@@ -8,6 +8,26 @@ after a change. A reinstall keeps your edits: to get a newer version's keys and 
 
 In game: hold LB for the key list, LB + D-pad right for the skate menu (VISE Menu > Skate is a small fallback).
 
+## Keyboard keys
+
+The `[keys]` block of `vise-skate.ini` sets the few keyboard keys (the pad chords are fixed). Each value is a key name
+(`F11`, `PgUp`, `PgDn`, `Pause`, `Insert`, `Q`, `7`, `Numpad1` ...) or a Windows virtual-key number (`122`, `0x7A`);
+`0` or `off` switches the key off. Read once at game start, so restart after a change. The resolved keys are logged
+(`[skate] keys: editor=F3 start/stop=F11 marker=pgup replay=pgdn rescue=pause`); a value that is not understood keeps
+the default and is named in that line.
+
+| Key | Default | Does |
+|---|---|---|
+| `key_start_stop` | `F11` | Start / stop skating |
+| `key_editor` | `F3` | Open the park editor |
+| `key_marker` | `PgUp` | Return to the marker while riding |
+| `key_replay` | `PgDn` | Start / end the ride review |
+| `key_rescue` | `Pause` | Stop skating and recover from a stuck phone or pose |
+
+Defaults avoid VISE Menu (F4, Insert), VISE's optional freecam / noclip hotkeys (F5, F6) and vodka's F5 to F10 and
+`[` `]`. If your runtime or VISE hotkeys use a default, change it here. The park editor and the review read no key
+while VISE Menu is open.
+
 ## Collision switches
 
 `body_coll_skating=cars` (default) lets the skater's body hit only cars while riding (fixes catching in bowls and

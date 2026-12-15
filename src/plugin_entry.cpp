@@ -5089,6 +5089,7 @@ void tick_body() {
     const auto* menu_api=p.menu;
     const bool vise_open=menu_api && menu_api->size>=sizeof(MenuExtV1) && menu_api->is_menu_open &&
                          GetModuleHandleW(L"vise-menu.asi") && menu_api->is_menu_open()!=0;
+    rideclip::menu_open=vise_open;  // 2026-12-14 (user): no editor / replay / start key reaches us while VISE Menu is open
     const bool game_pause=p.skate==SkateState::active && audio_out::game_paused();
     const bool focused_pad=rideclip::focused();
     const bool mouseActive=focused_pad && !vise_open && !game_pause && !rideclip::handed_off &&
@@ -5107,7 +5108,7 @@ void tick_body() {
     const bool ordinary=p.skate==SkateState::active && !rideclip::playing && !forge::wants_pad();
     const bool menu_input=focused_pad && !vise_open && ((raw_pad.buttons&kXStart) || rideclip::held(VK_ESCAPE));
     const bool entering=ordinary && (menu_input || (game_pause && audio_out::user_menu()));
-    const bool manual=photo_guard::live.active && focused_pad && rideclip::pressed(VK_F6);
+    const bool manual=photo_guard::live.active && focused_pad && rideclip::pressed(keys::replay);
     const auto photo=photo_guard::live.tick(ordinary,entering,game_pause,
         photo_guard::live.active && !game_pause && camera::gameplay_rendering(),manual,GetTickCount64());
     if(photo==photo_guard::Event::release){
@@ -5151,8 +5152,7 @@ void tick_body() {
     uint32_t r = p.reqs.exchange(0);
     const bool ridingNow=p.skate!=SkateState::off && focused_pad;
     const bool emergency=rideclip::escape_chord(raw_pad.buttons,GetTickCount64(),ridingNow);
-    const bool stopKey=rideclip::pressed(VK_F10);
-    if(emergency || (ridingNow && stopKey)){
+    if(emergency){
         LOGI("Skate: emergency stop requested");
         r|=kRStop;
     }
@@ -5161,12 +5161,13 @@ void tick_body() {
         const bool menu=menu_input || (game_pause && audio_out::user_menu()) ||
                         (rideclip::handed_off && game_pause);
         const bool resume=rideclip::handed_off && can_replay &&
-            ((rideclip::edge & rideclip::share) || rideclip::pressed(VK_F6));
+            ((rideclip::edge & rideclip::share) || rideclip::pressed(keys::replay));
         const bool gameplay=rideclip::handed_off && can_replay && !menu && camera::gameplay_rendering();
         const auto transition=rideclip::transfer(menu,resume,gameplay,GetTickCount64());
         if(transition==rideclip::Transfer::release){
             camera::off("GTA pause / photo mode",true);
-            LOGI("Replay: camera and controls released. Create or F6 resumes after closing GTA menus.");
+            LOGI("Replay: camera and controls released. Create or %s resumes after closing GTA menus.",
+                 keys::name(keys::replay).c_str());
         }
         if(transition==rideclip::Transfer::resume)
             LOGI("Replay: resumed paused after GTA menu");
@@ -5174,10 +5175,10 @@ void tick_body() {
     }
     const ULONGLONG now = GetTickCount64();
     {
-        if(rideclip::pressed(VK_F3) && focused_pad && !vise_open && !game_pause && !rideclip::playing &&
+        if(rideclip::pressed(keys::editor) && focused_pad && !vise_open && !game_pause && !rideclip::playing &&
            !photo_guard::live.active && !forge::active() && !skate_ui::park_busy() &&
-           !audio_out::game_paused()) forge::request_enter("F3");
-        if(rideclip::pressed(VK_F4) && focused_pad && !vise_open && !game_pause && !rideclip::playing &&
+           !audio_out::game_paused()) forge::request_enter(keys::name(keys::editor).c_str());
+        if(rideclip::pressed(keys::start_stop) && focused_pad && !vise_open && !game_pause && !rideclip::playing &&
            !photo_guard::live.active && !forge::wants_pad() && !skate_ui::park_busy() &&
            !rideclip::held(VK_MENU) && !audio_out::game_paused())
             r|=p.skate==SkateState::off?kRStart:kRStop;
@@ -5189,6 +5190,7 @@ void tick_body() {
         fi.skating = p.skate != SkateState::off;
         fi.player_free = forge::enter_pending() && !p.hold.held && !skate_ui::park_busy() && blocked(fi.ped) == nullptr;
         fi.dt = dt;
+        fi.vise_open = vise_open;
         forge::tick(fi);
         if (forge::wants_skate_stop()) r |= kRStop;
         if (forge::wants_skate_start()) r |= kRStart;  // 2026-12-09 (user): editor exit -> back on the board
@@ -5327,7 +5329,7 @@ void tick_body() {
     // Cover the first Create press, F6 entry, paused editor, and the
     // neutral-input wait on exit. Circle must remain available to GTA.
     const bool replayInput=rideclip::playing || rideclip::waiting ||
-        (can_replay && ((raw_pad.buttons & kXBack) || rideclip::held(VK_F6) || rideclip::request.load()));
+        (can_replay && ((raw_pad.buttons & kXBack) || rideclip::held(keys::replay) || rideclip::request.load()));
     const bool arm=skateOwnsUp || replayInput || pm.active;
     const bool cancel=(raw_pad.buttons&kXB) && !replayInput;
     const bool guardUp=phone.tick(owned,raw_pad.buttons&kXDpadUp,gameOwns,cancel,arm);
@@ -5359,7 +5361,7 @@ void tick_body() {
         if(markerInput && (markerTap.held || shortcut))
             run_pad.buttons=static_cast<uint16_t>(run_pad.buttons & ~kXRShoulder);
         const bool up = (pad.buttons & kXLShoulder) && (pad.buttons & kXDpadUp) && !(pm.mask & kXDpadUp);  // padmenu: not on a list page
-        const bool jumpKey=rideclip::pressed(VK_F5);
+        const bool jumpKey=rideclip::pressed(keys::marker);
         if(forge::spot.valid && !flight.on && !rideclip::handed_off &&
            ((allowFlight && jumpKey) || (markerInput && !bail::active() && (shortcut || (up&&!prev_up))))){
             const auto mark=forge::spot;
@@ -5430,7 +5432,7 @@ void tick_body() {
     // Observe only user dismounts. Never intervene during bail, teleport or editor handoffs.
     static rideclip::PhoneRecovery recovery;
     static vise::NativeHandle recoveryPed{};
-    const bool rescueKey=rideclip::pressed(VK_F9);
+    const bool rescueKey=rideclip::pressed(keys::rescue);
     const bool manualRescue=rescueKey && focused_pad && !vise_open && !game_pause &&
         !photo_guard::live.active && !rideclip::handed_off && !forge::wants_pad() &&
         !skate_ui::park_busy() && !bail::active() && !audio_out::game_paused();
@@ -5464,7 +5466,7 @@ void tick_body() {
             bool accepted=false;
             const bool called=react::request_ragdoll(ped,react::kRagdollRelax,16,16,accepted);
             LOGI("Phone: %s short ragdoll request, called=%d accepted=%d",
-                recovery.manual?"F9":"still active after Cancel",int(called),int(accepted));
+                recovery.manual?"rescue key":"still active after Cancel",int(called),int(accepted));
         } else if(!recovery.armed && recovery.sent && safe)
             LOGI("Phone: cleared after Cancel");
     }  // 2026-12-09 lifecycle: the user's stop = put away
@@ -5756,6 +5758,9 @@ void tick_body() {
                         "Left stick  Move     Right stick  Look":"Light pull for precision   Full pull 6x");
                 }
             } else {
+                const std::string rk=keys::name(keys::replay);
+                char exitRow[48];
+                std::snprintf(exitRow,sizeof(exitRow),"H    Hide HUD       %s    Exit",rk.c_str());
                 row(rideclip::paused?"Space     Play        T     Speed":"Space     Pause      T     Speed");
                 row("LMB       Drag timeline   /   Shift fine");
                 row("Z  X       Step        Hold to jog");
@@ -5766,10 +5771,10 @@ void tick_body() {
                     if(track.n)row("1  3    Jump keys    V    Preview");
                     if(track.n>1)row(track.track?"G    Curve             Y    Tracking on":"G    Curve             Y    Tracking off");
                     row("Tab    Done           H    Hide HUD");
-                    std::snprintf(card.hint,sizeof(card.hint),"%d / 32 keys    %s    %s    F6 Exit",track.n,here>=0?"On key":"Between",track.curve==0?"Flow":track.curve==1?"Linear":"Ease");
+                    std::snprintf(card.hint,sizeof(card.hint),"%d / 32 keys    %s    %s    %s Exit",track.n,here>=0?"On key":"Between",track.curve==0?"Flow":track.curve==1?"Linear":"Ease",rk.c_str());
                 } else {
                     row("C    Camera           Tab   Keyframes");
-                    row("H    Hide HUD       F6    Exit");
+                    row(exitRow);
                     std::snprintf(card.hint,sizeof(card.hint),"Drag anywhere to scrub   /   Ctrl precise");
                 }
             }
@@ -5885,6 +5890,7 @@ VISE_PLUGIN_ENTRY(const vise_host_api_v1* host, vise_plugin_info_v1* info) {
         p->bin_dir = slash == std::wstring::npos ? dir : dir.substr(0, slash);
         p->ini_path = dir + L"\\vise-skate.ini";
         rideprefs::load(p->ini_path.c_str());
+        LOGI("%s", keys::load(p->ini_path).c_str());  // 2026-12-14 (user): [keys] in vise-skate.ini, read once here
         bool found = false;
         p->cfg = load_config(p->ini_path, p->bin_dir, found);
         native_ride::remember();

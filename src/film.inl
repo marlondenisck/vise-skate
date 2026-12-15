@@ -93,7 +93,7 @@ inline bool edit_shot(){
     }
     bool save=pressed('R') || pressed('B'),erase=pressed('F') || pressed(VK_DELETE),preview=pressed('V');
     bool curve=pressed('G'),tracking=pressed('Y'),speed=pressed('T') || (edge&triangle);
-    bool prev=pressed('1') || pressed(VK_OEM_4),nextKey=pressed('3') || pressed(VK_OEM_6);
+    bool prev=pressed('1'),nextKey=pressed('3');
     if(film.editing){
         save|=bool(edge&1);erase|=bool(edge&2);preview|=bool(edge&square);
         curve|=bool(edge&l1);tracking|=bool(edge&r1);

@@ -51,6 +51,7 @@ struct TickIn {
     bool skating = false;      // skate state not off
     bool player_free = false;  // blocked(ped) == nullptr (no cutscene / vehicle / ragdoll)
     float dt = 0.016f;
+    bool vise_open = false;    // VISE Menu is open: the editor reads no keyboard key
 };
 void tick(const TickIn& in);  // natives
 

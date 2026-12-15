@@ -24,45 +24,9 @@ const MAX_PER_CATEGORY: usize = 12; // src/skate_data.hpp kMaxPerCategory
 
 // id, menu text, category, model, kind, material (1 concrete, 53 wood, 55 metal), why, z_lift: the Python's CURATED
 #[rustfmt::skip]
-const CURATED: [(&str, &str, &str, &str, &str, u8, &str, f64); 37] = [
-    ("kicker", "Kicker 10 deg (0.9 m)", "ramps", "prop_am_racing_ramp_papa_3x5_10deg_01a", "ramp", 53, "car racing ramp 3 x 5 m rising to 0.87 m: a long low launch ramp", 0.0),
-    ("ramp20", "Ramp 20 deg (1.7 m)", "ramps", "prop_am_racing_ramp_papa_3x5_20deg_01a", "ramp", 53, "racing ramp 3 x 4.9 m rising to 1.73 m", 0.0),
-    ("ramp30", "Ramp 30 deg (2.5 m)", "ramps", "prop_am_racing_ramp_papa_3x5_30deg_01a", "ramp", 53, "racing ramp 3 x 4.5 m rising to 2.50 m", 0.0),
-    ("mega", "Mega ramp (7.5 m)", "ramps", "prop_am_racing_ramp_papa_vicecity_01a", "ramp", 53, "curved launch ramp 3 x 13.7 m, 7.5 m high (transition: a quarter pipe profile)", 0.0),
-    ("wedge", "Small wedge (0.6 m)", "ramps", "prop_am_bowling_ramp_01a", "ramp", 53, "bowling-alley ramp 0.62 x 1.5 m rising to 0.60 m, flat top: a small kicker / wedge", 0.0),
-    ("rail_crowd", "Crowd barrier rail (1.0 m)", "rails", "prop_am_barrier_metal_01a", "rail", 55, "pedestrian barrier 2.5 m, top bar at 1.04 m (capsules -> box bar)", 0.0),
-    ("rail_long", "Construction rail (6 m)", "rails", "prop_am_con_railings_01a", "rail", 55, "construction handrail 6 m, top at 0.99 m; posts reach 0.42 m into the ground", 0.0),
-    ("rail_3m", "Construction rail (3 m)", "rails", "prop_am_con_railings_01b", "rail", 55, "construction handrail 3 m, top at 0.99 m (posts into the ground as 01a)", 0.0),
-    ("rail_1m5", "Construction rail (1.5 m)", "rails", "prop_am_con_railings_01c", "rail", 55, "construction handrail 1.5 m, top at 0.99 m", 0.0),
-    ("bench", "Bench ledge (0.45 m)", "ledges", "prop_am_bench_22a", "ledge", 53, "park bench 2.3 m, flat top at 0.45 m (the ss_24 skate park bench)", 0.0),
-    ("bench_flat", "Flat bench (0.45 m)", "ledges", "prop_am_bench_09a", "ledge", 53, "backless bench 1.9 m, flat top at 0.45 m (82 % of the up area on top)", 0.0),
-    ("box_low", "Low box (0.25 m)", "ledges", "prop_am_box_wood_step_01a", "ledge", 53, "wooden step box 1.0 x 0.44 m, 0.25 m high", 0.0),
-    ("cinder", "Cinder block (0.22 m)", "ledges", "prop_am_breezeblock_01a", "ledge", 1, "single breeze block 0.46 x 0.22 m, 0.22 m high", 0.0),
-    ("sleeper", "Rail sleeper curb (0.19 m)", "ledges", "prop_am_rail_sleepers_01a", "ledge", 53, "railway sleeper 2.6 m long, 0.19 m high: a curb to grind", 0.0),
-    ("block", "Concrete block (0.8 m)", "ledges", "prop_am_cement_blocks_03a", "ledge", 1, "stack of cement blocks 1.35 x 1.36 m, flat top at 0.80 m: a box", 0.0),
-    ("crate", "Wood crate box (0.87 m)", "ledges", "prop_am_crate_wood_04a", "ledge", 53, "wooden crate 1.5 x 1.0 m, 0.87 m: a manual / grind box", 0.0),
-    ("jersey", "Jersey barrier (0.9 m)", "ledges", "prop_am_barrier_concrete_01a", "ledge", 1, "concrete barrier 4.1 m, ridge at 0.92 m", 0.0),
-    ("jersey_short", "Jersey barrier short (0.9 m)", "ledges", "prop_am_barrier_concrete_03a", "ledge", 1, "concrete barrier 2.1 m, top 0.91 m", 0.0),
-    ("ledge_low", "Tapered barrier (0.6 m)", "ledges", "prop_am_barrier_concrete_05a", "ledge", 1, "low concrete barrier 4.1 m, 0.62 m high", 0.0),
-    ("jersey_row", "Barrier row platform (0.9 m)", "ledges", "prop_am_barrier_concrete_row_01a", "ledge", 1, "row of barriers 4.1 x 5.9 m, flat top at 0.92 m (89 % of the up area on top): a big box", 0.0),
-    ("pipe_big", "Concrete pipe (2.2 m, inside)", "bowls", "prop_am_pipes_concrete_02a", "ledge", 1, "single concrete pipe 2.16 m across, 2.6 m long, centred on its origin (z_lift 1.08): ride the inside", 1.08),
-    ("pipe_stack", "Concrete pipe stack (1.6 m)", "bowls", "prop_am_pipes_concrete_01a", "ledge", 1, "stacked concrete pipes 3.7 x 2.9 m, 1.6 m high (bound z from -0.67: lifted)", 0.67),
-    ("pipe_long", "Long pipe stack (8 m)", "bowls", "prop_am_pipes_stack_06a", "ledge", 55, "stack of long pipes 8 m x 1.8 m, 1.7 m high", 0.0),
-    ("park_jersey", "Park jersey (0.9 m)", "park", "prop_am_barrier_concrete_03b", "ledge", 1, "the ss_24 park's 2.1 m barrier, top 0.91 m", 0.0),
-    ("park_blocks", "Park block pile (1.0 m)", "park", "prop_am_cement_blocks_01a", "ledge", 1, "the ss_24 park's cement block stack, 1.02 m", 0.0),
-    ("park_wall", "Park breeze wall (1.0 m)", "park", "prop_am_breezeblock_02b", "ledge", 1, "the ss_24 park's breeze-block wall 1.2 m long, 0.98 m high", 0.0),
-    ("park_rubble", "Park block rubble (0.22 m)", "park", "prop_am_rub_blocks_01a", "ledge", 1, "the ss_24 park's loose blocks 1.2 x 1.2 m, 0.22 m", 0.0),
-    ("park_fence", "Park fence rail (1.9 m)", "park", "prop_am_fence_rail_09b", "rail", 55, "the ss_24 park's railing fence 2.5 m, 1.93 m high", 0.0),
-    ("park_dumpster", "Park dumpster (2.1 m)", "park", "prop_am_dumpster_02b", "ledge", 55, "the ss_24 park's dumpster 2.1 x 1.9 m, 2.06 m", 0.0),
-    ("park_busstop", "Park bus stop (roof 4.2 m)", "park", "prop_am_busstop_02a", "ledge", 55, "the ss_24 park's bus stop: roof edges grind (4 template rails), 4.6 x 3.0 m", 0.0),
-    ("pallet", "Pallet (0.16 m)", "misc", "prop_am_pallet_02a", "ledge", 53, "pallet 1.1 x 1.3 m, 0.16 m: manual pad", 0.0),
-    ("picnic", "Picnic table (0.76 m)", "misc", "prop_am_table_picnic_01a", "ledge", 53, "picnic table: top 0.76 m, benches 0.45 m", 0.0),
-    ("table_box", "Table box (0.75 m)", "misc", "prop_am_rub_table_01a", "ledge", 53, "square table 1 x 1 m, flat top at 0.75 m (98 % of the up area on top)", 0.0),
-    ("tyre_block", "Tyre wall block (1.1 m)", "misc", "prop_am_tyrewall_block_01a", "ledge", 53, "race tyre-wall block 1.7 x 1.7 m, flat top 1.07 m", 0.0),
-    ("dumpster", "Dumpster (1.9 m)", "misc", "prop_am_dumpster_01a", "ledge", 55, "dumpster 2.1 x 1.5 m, 1.92 m", 0.0),
-    ("stairs", "Stair set (3.8 m)", "misc", "prop_am_trailer_stairs_02a", "ledge", 55, "trailer stairs 4.5 x 1.7 m up to a 3.8 m landing (handrails)", 0.0),
-    ("wall_block", "Concrete wall block (3 m)", "misc", "prop_am_statue_block_01a", "ledge", 1, "plinth block 6 x 1 m, 3 m high: a wall to wallride, top 3 m", 0.0),
-];
+// 2026-12-14 (owner): the 37 GTA VI props that were here were scrapped ("none of them are good"); none came from Skate 3
+// files. The palette is empty until Skate 3 pieces are ported; world-label picks (read_picks) still apply.
+const CURATED: [(&str, &str, &str, &str, &str, u8, &str, f64); 0] = [];
 #[rustfmt::skip]
 const REJECTED: [(&str, &str); 22] = [
     ("prop_am_racing_ramp_3x5_10deg_01a", "collision bbox z -1.49..2.35 with a ridge across: not a flat ramp as modelled"),

@@ -114,7 +114,7 @@ if(VISE_SKATE_TESTS)
     enable_testing()
     # These standalone checks use assert, including in Release builds.
     foreach(check IN ITEMS replay_controller_test park_editor_test flight_test replay_mouse_test
-                           replay_pacing_test park_scale_test replay_quarter_test replay_sound_test)
+                           replay_pacing_test park_scale_test replay_quarter_test replay_sound_test keybinds_test)
         add_executable(${check} tests/${check}.cpp)
         target_compile_features(${check} PRIVATE cxx_std_20)
         target_include_directories(${check} PRIVATE src "${SK8V_INCLUDE_DIR}")

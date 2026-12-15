@@ -1,25 +1,26 @@
 #include <windows.h>
 #include <cassert>
 #include <cstdio>
-bool keys[256]{};
+bool down[256]{};
 POINT pt{};
-#define GetAsyncKeyState(k) (keys[k]?0x8000:0)
+#define GetAsyncKeyState(k) (down[k]?0x8000:0)
 #define GetCursorPos(p) (*(p)=::pt,1)
 #define GetWindowRect(h,r) 0
 #include "ride_replay.hpp"
 using namespace rideclip;
 struct Pose{float x=0,y=0,z=1,pitch=0,yaw=0,fov=60;} pose;
 void tick(int k=0,int u=0,int v=0){
- pt={u,v};keys[k]=true;
+ pt={u,v};down[k]=true;
  SvPad a{};a.connected=1;
  take_pad(a,true);advance_controls(.016f,true,false);
  move_camera(pose,.016f);
- keys[k]=false;
+ down[k]=false;
 }
 int main(){
  SvOutput o{};
  for(int i=0;i<601;i++) record(o,1,1.f/60);
- tick(VK_F6);assert(playing && keyboardUI);
+ tick(VK_NEXT);assert(playing && keyboardUI);  // PgDn: the default replay key
+ menu_open=true;tick();tick(VK_SPACE);assert(!paused);menu_open=false;  // VISE Menu open: no replay key reaches us
  tick();tick(VK_SPACE);assert(paused);
  editor_mouse::timeline.store({100,500,900,12});
  tick(VK_LBUTTON,300,900);assert(fabs(cursor-(buffer[first()].time+buffer[last()].time)/2)<.001);

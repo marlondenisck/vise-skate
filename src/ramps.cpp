@@ -351,6 +351,9 @@ void pending_tick() {
 }
 
 // ---- persistence ----
+// The palette may be empty (2026-12-14: the GTA VI props were scrapped): no selected model then.
+const char* sel_id() { return S().sel >= 0 && S().sel < kModelCount ? kModels[S().sel].id : ""; }
+
 int model_index(const std::string& id) {
     for (int i = 0; i < kModelCount; ++i)
         if (id == kModels[i].id) return i;
@@ -362,7 +365,7 @@ bool write_file(const std::wstring& path, const std::string& layout) {
     State& s = S();
     if (s.no_models) return false;  // 2026-12-09 runtime-data: no model table: never overwrite the user's files
     ramps_store::File f;
-    f.selected = kModels[s.sel].id;
+    f.selected = sel_id();
     f.layout = layout;
     {
         SYSTEMTIME st{};
@@ -394,14 +397,14 @@ bool write_file(const std::wstring& path, const std::string& layout) {
 void save() {
     State& s = S();
     if (write_file(s.path, s.layout))
-        RLOGI("saved %zu placements (model '%s') -> %ls", s.placed.size(), kModels[s.sel].id, s.path.c_str());
+        RLOGI("saved %zu placements (model '%s') -> %ls", s.placed.size(), sel_id(), s.path.c_str());
 }
 
 void load() {
     State& s = S();
     std::ifstream in(s.path, std::ios::binary);
     if (!in) {
-        RLOGI("no %ls yet (nothing placed): model '%s' (ini ramps_model)", s.path.c_str(), kModels[s.sel].id);
+        RLOGI("no %ls yet (nothing placed): model '%s' (ini ramps_model)", s.path.c_str(), sel_id());
         return;
     }
     std::stringstream ss;
@@ -433,8 +436,9 @@ void load() {
         p.tilted = p.pt != 0.0f || p.rl != 0.0f;
         s.placed.push_back(std::move(p));
     }
-    RLOGI("loaded %zu placements from %ls (model '%s'; %d skipped as malformed, %d with an unknown model)",
-          s.placed.size(), s.path.c_str(), kModels[s.sel].id, skipped, unknown);
+    RLOGI("loaded %zu placements from %ls (model '%s'; %d skipped as malformed, %d skipped for a piece that is no longer "
+          "in the palette)",
+          s.placed.size(), s.path.c_str(), sel_id(), skipped, unknown);
 }
 
 // ---- geometry ----
@@ -472,15 +476,6 @@ float apron_at(const Placed& p, float lx, float ly) {
 }
 
 // After the create / a rotation: read the entity's frame back, probe the apron corners, build the world triangles.
-bool mega(const Placed& p) { return std::strcmp(kModels[p.model].id,"mega")==0; }
-
-// Rebind only after the final transform. A held preview must remain intangible.
-void enable_mega(Placed& p) {
-    if (!mega(p) || p.held || !p.ent.valid()) return;
-    ent_set(nh::SET_ENTITY_COLLISION,p.ent,{true,false,false},"SET_ENTITY_COLLISION");
-    ent_set(nh::FREEZE_ENTITY_POSITION,p.ent,{true},"FREEZE_ENTITY_POSITION");
-}
-
 void readback(Placed& p) {
     State& s = S();
     const ramp_data::Model& md = kModels[p.model];
@@ -488,12 +483,7 @@ void readback(Placed& p) {
     const vise::Vec3 ex = ent_offset(p.ent, {1, 0, 0}), ey = ent_offset(p.ent, {0, 1, 0}), ez = ent_offset(p.ent, {0, 0, 1});
     const float hd = ent_heading(p.ent);
     const bool frozen = ent_bool(nh::IS_ENTITY_FROZEN, p.ent, "IS_ENTITY_FROZEN");
-    bool coll_off = ent_bool(nh::GET_ENTITY_COLLISION_DISABLED, p.ent, "GET_ENTITY_COLLISION_DISABLED");
-    if (coll_off && mega(p) && !p.held) {
-        enable_mega(p);
-        coll_off = ent_bool(nh::GET_ENTITY_COLLISION_DISABLED,p.ent,"GET_ENTITY_COLLISION_DISABLED");
-        RLOGI("mega #%u collision retry: disabled=%d scale=%.2f",p.id,int(coll_off),p.scale);
-    }
+    const bool coll_off = ent_bool(nh::GET_ENTITY_COLLISION_DISABLED, p.ent, "GET_ENTITY_COLLISION_DISABLED");
     p.axes_ok = false;
     if (!finite3(o) || !finite3(ex) || !finite3(ey) || !finite3(ez)) {
         RLOGW("#%u '%s': readback failed (coords / offsets not finite): no collision for it", p.id, md.id);
@@ -564,17 +554,8 @@ void readback(Placed& p) {
         w.material = md.material;
         p.tris.push_back(w);
     };
-    const auto deck=ride_surface::profile(md.id);
-    if(deck.n){
-        const bool grounded=probed==4 && std::fabs(R[2][2]-1.f)<.001f;
-        deck.strips(p.scale,grounded,[&](ride_surface::Point lo,ride_surface::Point hi){
-            const float a[]={md.lo[0],lo.y,lo.z}, b[]={md.hi[0],lo.y,lo.z};
-            const float c[]={md.hi[0],hi.y,hi.z}, d[]={md.lo[0],hi.y,hi.z};
-            triangle(a,b,c); triangle(a,c,d);
-        });
-        RLOGI("smooth deck #%u %s %.2fx: %zu triangles, runout %d",p.id,md.id,p.scale,p.tris.size(),int(grounded));
-    } else for(uint32_t i=0;i<md.count;++i,t+=9) triangle(t,t+3,t+6);
-    if (s.cfg.apron && probed > 0 && !deck.n) {
+    for(uint32_t i=0;i<md.count;++i,t+=9) triangle(t,t+3,t+6);
+    if (s.cfg.apron && probed > 0) {
         SvVec3 c[4];
         for (int k = 0; k < 4; ++k) {
             const float lm[3] = {cx[k], cy[k], 0.0f};
@@ -634,7 +615,6 @@ void configure(Placed& p) {
     set_pose(p.ent, p.x, p.y, p.z, p.h, p.tilted, p.pt, p.rl);
     if (p.scale != 1 && !apply_scale(p,p.scale)) p.scale = 1;
     update_lod(p,p.scale,true);
-    enable_mega(p);
     ent_set(nh::FREEZE_ENTITY_POSITION, p.ent, {true}, "FREEZE_ENTITY_POSITION");
     model_void(nh::SET_MODEL_AS_NO_LONGER_NEEDED, md.key, "SET_MODEL_AS_NO_LONGER_NEEDED");
     if (p.held) ent_set(nh::SET_ENTITY_COLLISION, p.ent, {false, false, false}, "SET_ENTITY_COLLISION");  // 2026-12-09 forge
@@ -828,6 +808,7 @@ void do_op(const vise::NativeHandle& ped) {
             if (static_cast<int>(s.placed.size()) >= s.cfg.max)
                 return RLOGW("place: %zu placements already (ini ramps_max %d): remove some first", s.placed.size(),
                              s.cfg.max);
+            if (!kModelCount) return RLOGW("place: the palette is empty");
             const ramp_data::Model& md = kModels[s.sel];
             const float h = ent_heading(ped);
             if (!std::isfinite(h)) return RLOGW("place: no player heading");
@@ -900,7 +881,7 @@ void init(const vise_host_api_v1* host, const std::wstring& ini, const std::wstr
     const ramp_data::Table& rt = ramp_data::table();
     kModels = rt.info.ok() ? rt.models.data() : nullptr;
     kModelCount = rt.info.ok() ? static_cast<int>(rt.models.size()) : 0;
-    s.no_models = kModelCount == 0;
+    s.no_models = !rt.info.ok();  // a valid file with no models is the empty palette (2026-12-14), not a missing file
     c.collision = ini_num(ini, L"ramps_collision", 1) != 0;
     c.place_dist = static_cast<float>(std::clamp(ini_num(ini, L"ramps_place_dist", 2.0), 0.0, 30.0));
     c.rotate_deg = static_cast<float>(std::clamp(ini_num(ini, L"ramps_rotate_deg", 45.0), -180.0, 180.0));
@@ -994,9 +975,6 @@ bool tick(const vise::NativeHandle& ped, float qx, float qy) {
                     p.axes_ok = false;
                     p.tris.clear();
                     ++s.recreated;
-                } else if (!p.held && mega(p) &&
-                           ent_bool(nh::GET_ENTITY_COLLISION_DISABLED,p.ent,"GET_ENTITY_COLLISION_DISABLED")) {
-                    enable_mega(p);
                 }
             }
         } else if (p.st == St::failed && now >= p.retry_at && p.retry_at != ~0ull) {
@@ -1312,7 +1290,6 @@ void set_held(uint32_t id, bool held) {
     p.held = held;
     const bool live = p.st == St::live && p.ent.valid();
     if (live) {
-        if (!held && mega(p) && p.scale!=1 && !apply_scale(p,p.scale)) p.scale=1;
         ent_set(nh::SET_ENTITY_COLLISION, p.ent, {!held, false, false}, "SET_ENTITY_COLLISION");
         if (!held)update_lod(p,p.scale,true);
         if (!held) p.readback_due = true;  // frame read back next tick -> collision set changes -> push

@@ -8,6 +8,7 @@
 #include "skatev_runtime.h"
 #include "replay_audio.hpp"
 #include "editor_mouse.hpp"
+#include "keybinds.hpp"
 namespace rideclip {
 // A tap of both shoulders returns to the marker without sending a
 // physical D-pad Up to GTA. Wait for release to disambiguate emergency exit.
@@ -123,9 +124,12 @@ inline void soundtrack(bool silent){
     const auto at=a+(b>=a?uint64_t(double(b-a)*weight):0);
     replay_audio::play(at,rate,paused || handed_off || silent);
 }
-inline bool held(int key){return (GetAsyncKeyState(key)&0x8000)!=0;}
+// Set each tick from VISE Menu being open: every keyboard read below (replay, editor entry, rescue ...) is then off.
+inline bool menu_open=false;
+inline bool held(int key){return key>0 && key<256 && !menu_open && (GetAsyncKeyState(key)&0x8000)!=0;}
 inline bool pressed(int key){
     static bool prev[256]{};
+    if(key<=0 || key>=256)return false;
     bool now=held(key), edge=now&&!prev[key]; prev[key]=now; return edge;
 }
 // Input is normalized to XInput masks by the existing SDL / XInput reader.
@@ -239,7 +243,7 @@ inline void step_frame(int direction){
 }
 inline bool advance_controls(float dt,bool focus,bool toggle){
     visual=false; capturing=false;
-    bool key=focus && pressed(VK_F6);
+    bool key=focus && pressed(keys::replay);
     const bool released=scrubbing;
     scrubbing=false;
     if(playing && film.editing && (edge&circle) && !(edge&share) && !key && !toggle){
