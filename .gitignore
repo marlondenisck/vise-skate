@@ -1,6 +1,7 @@
 # Game-derived files: rebuilt locally by setup.ps1 from your own game files, never committed.
 /generated/
 *.zdr
+*.ztyp
 *.zft
 *.ydr
 *.rpf

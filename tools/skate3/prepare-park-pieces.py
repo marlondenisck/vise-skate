@@ -243,8 +243,9 @@ def main():
     sys.path[:0] = [str(d), str(d / 'tools/vendor/utt'), str(d / 'tools/vendor/university/tools/vanilla_map_extraction/tools')]
     sys.dont_write_bytecode = True
     a.out.mkdir(parents=True, exist_ok=True)
-    for old in [*(a.out / 'addon').glob('*.*'), *(a.out / 'donor').glob('*.*')]:  # nothing left from another run
-        old.unlink()
+    # nothing left from another run: a failure below leaves no park_pieces.json naming files that are gone
+    for old in [a.out / 'park_pieces.json', *(a.out / 'addon').glob('*.*'), *(a.out / 'donor').glob('*.*')]:
+        old.unlink(missing_ok=True)
     donor = (game_entry(a.vicerpf, a.game, DONOR_DR), game_entry(a.vicerpf, a.game, DONOR_TYP)[0]) if a.route == 'addon' else None
     big, entries = big_entries(a.parkassets)
     rows = [port(p, big, entries, donor, a, print) for p in PIECES]

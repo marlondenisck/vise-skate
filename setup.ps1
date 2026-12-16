@@ -345,8 +345,12 @@ try {
             $disc = if (Test-Path -LiteralPath $C.SkateDisc -PathType Container) { $C.SkateDisc } else { Join-Path $Gen 'work\skate3\disc' }
             $pieces = @('-I', '-B', (Join-Path $Repo 'tools\skate3\prepare-park-pieces.py'), '--parkassets', (Join-Path $disc 'data\content\parkassets.big'),
                         '--vicerpf', $C.Vicerpf, '--game', $C.GameDir, '--out', (Join-Path $Gen 'skate3'), '--donor-tree', $donor)
-            if ((Invoke-Native $C.SkatePython $pieces) -ne 0) { Write-Host '    Skate 3 park pieces failed (log above): the park editor goes without them' }
-            else { Remove-Item -Force -ErrorAction SilentlyContinue (Join-Path $Gen 'data\ramp_models.bin') }
+            if ((Invoke-Native $C.SkatePython $pieces) -ne 0) {
+                Write-Host '    Skate 3 park pieces failed (log above): the park editor goes without them'
+                Remove-Item -Force -ErrorAction SilentlyContinue (Join-Path $Gen 'skate3\park_pieces.json')
+            }
+            # either way gen-ramps runs again, so the rows match what is (or is no longer) in generated\skate3
+            Remove-Item -Force -ErrorAction SilentlyContinue (Join-Path $Gen 'data\ramp_models.bin')
             End-VsStep done "-> $($C.SkateDataDir)"
         } finally { $env:PYTHONDONTWRITEBYTECODE = $old }
     }

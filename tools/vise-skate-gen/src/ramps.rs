@@ -844,7 +844,10 @@ pub fn run(game: &Game, gen: &Path, bin: &Path, prog: &Progress) -> Result<()> {
     };
     println!("park picks: {} from {} ({} skipped)", picks.len(), labels.display(), skipped.len());
     skipped.iter().for_each(|s| println!("  pick skipped: {s}"));
-    let s3 = s3_load(&gen.join("skate3"))?;
+    let s3 = s3_load(&gen.join("skate3")).unwrap_or_else(|e| {
+        println!("skate 3 pieces skipped: {e:#}");
+        Vec::new()
+    });
     println!("skate 3 pieces: {} from {}", s3.len(), gen.join("skate3").join("park_pieces.json").display());
     let mut models: Vec<Model> = CURATED.to_vec();
     models.extend(SS24);
@@ -1054,6 +1057,9 @@ mod tests {
         assert_eq!(std::fs::read(dir.join(DONOR_DIR).join("prop_x.zdr")).unwrap(), b"prop_x.zdr");
         assert_eq!(std::fs::read(dir.join(ADDON_DIR).join("vise_s3_t.ztyp")).unwrap(), b"vise_s3_t.ztyp");
         assert!(CATEGORIES.iter().any(|c| c.0 == "skate3"));
+        // malformed json is an error here; run() logs it and goes on without the Skate 3 rows
+        std::fs::write(dir.join("park_pieces.json"), "{\"version\":1,\"pieces\":[{\"id\":1}]").unwrap();
+        assert!(s3_load(&dir).is_err());
         std::fs::remove_dir_all(&dir).unwrap();
     }
 

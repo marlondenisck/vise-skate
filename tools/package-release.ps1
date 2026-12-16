@@ -167,6 +167,8 @@ foreach ($f in 'vise-skate.ini', 'teleports.txt', 'setup-gui.ps1', 'setup.ps1', 
 foreach ($f in Get-ChildItem -LiteralPath (Join-Path $Repo 'tools') -Filter *.ps1) { if ($f.Name -ne 'package-release.ps1') { Copy-In $f.FullName "tools\$($f.Name)" } }
 # tools\gen\*.py (the Python references) stay out: players run bin\vise-skate-gen.exe; developers clone the repo
 foreach ($f in Get-ChildItem -LiteralPath (Join-Path $Repo 'tools\skate3') -File | Where-Object { $_.Extension -in '.py', '.json' }) { Copy-In $f.FullName "tools\skate3\$($f.Name)" }
+# prepare-park-pieces.py imports the vendored VISE stream-prop writers (MIT, LICENSE inside)
+foreach ($f in Get-ChildItem -LiteralPath (Join-Path $Repo 'tools\skate3\vise_stream_prop') -File | Where-Object { $_.Extension -eq '.py' -or $_.Name -eq 'LICENSE' }) { Copy-In $f.FullName "tools\skate3\vise_stream_prop\$($f.Name)" }
 Copy-Item -LiteralPath (Join-Path $Repo 'docs\README-player.md') -Destination (Join-Path $root 'README.md')
 Set-Content -LiteralPath (Join-Path $root 'Setup.cmd') -Encoding ascii -Value @(
     '@echo off'
