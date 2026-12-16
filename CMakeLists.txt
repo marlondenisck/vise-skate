@@ -225,6 +225,11 @@ if(VISE_SKATE_TESTS)
         target_compile_options(stats_test PRIVATE /W4 /permissive- /utf-8 /EHsc)
     endif()
     add_test(NAME stats_test COMMAND stats_test)
+    # 2026-12-15: the Skate 3 park piece port's frame, spline and bound helpers (Python, stdlib)
+    find_package(Python3 3.10 COMPONENTS Interpreter QUIET)
+    if(Python3_FOUND)
+        add_test(NAME park_pieces_py COMMAND Python3::Interpreter -I -B "${CMAKE_CURRENT_SOURCE_DIR}/tests/park_pieces_test.py")
+    endif()
 endif()
 
 add_custom_command(TARGET vise_skate_asi POST_BUILD

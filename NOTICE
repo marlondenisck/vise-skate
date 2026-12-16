@@ -29,6 +29,8 @@ skate-3-rust-engine HUD modules and asset pipeline (Apache License 2.0 by grant)
   https://github.com/SK8-ENGINE/skate-3-rust-engine (commit cb79689), by chasmlol, used under his Apache-2.0 grant of
   2026-10-07 for the HUD modules (apt_vm, apt_display, apt_movie, apt_text, apt_scene, hud_runtime; vendored
   unchanged) and tools/asset_pipeline (not copied: setup.ps1 -SkateData fetches that commit and runs it in place).
+  tools/skate3/prepare-park-pieces.py also runs that commit's BIG reader (tools/owned_game) and its vendored MIT
+  decoders (tools/vendor/utt, tools/vendor/university) in place; none of them is copied into this repository.
   Later revisions of that repository (GPL-3.0) are not used.
 
 skate-xma (GNU LGPL 2.1 or later) - not included
@@ -41,6 +43,8 @@ VISE - VI Script Extender (MIT License)
   user's VISE checkout, and parts of src/board.cpp (the task-token spawner) are adapted from VISE's
   plugins/vise-menu/src/scarlett_runtime.cpp. Those parts stay under VISE's MIT licence: the same text as this
   repository's LICENSE, with the copyright line "Copyright (c) 2026 letilav0".
+  tools/skate3/vise_stream_prop/ is a copy of VISE's scripts/stream-prop (v0.6.2, commit 2c79b96; drawable and
+  archetype writers), MIT with its LICENSE alongside; one change, marked in drawable_write.py's docstring.
 
 vicerpf-core (MIT License) - linked by tools/vise-skate-gen, not included
   https://github.com/0x000NULL/vicerpf (crate core/, pinned at commit 582b5ab) - Copyright (c) 2026 Ethan Aldrich

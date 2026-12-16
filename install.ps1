@@ -77,7 +77,9 @@ $trees = @(
     @{ Src = "$gen\world\rails_prebake"; Dst = 'plugins\skate\rails\prebake' },
     @{ Src = "$gen\world\bounds"; Dst = 'plugins\skate\cache\bounds' },
     # 2026-12-14: the ss_24 park pieces' drawables over their donor props (vise-skate-gen ramp-models; read at start)
-    @{ Src = "$gen\mods\stream\vise_skate\ss24"; Dst = 'mods\stream\vise_skate\ss24' }
+    @{ Src = "$gen\mods\stream\vise_skate\ss24"; Dst = 'mods\stream\vise_skate\ss24' },
+    # 2026-12-15: Skate 3 park pieces generated with --route addon: vise_s3_*.zdr + .ztyp, models of their own (read at start)
+    @{ Src = "$gen\mods\stream\addon"; Dst = 'mods\stream\addon' }
 )
 foreach ($t in $trees) {
     if (-not (Test-Path $t.Src)) { continue }
@@ -92,6 +94,10 @@ foreach ($t in $trees) {
 $ss24Src = "$gen\mods\stream\vise_skate\ss24"; $ss24Dst = "$bin\mods\stream\vise_skate\ss24"
 $stale = @(if ((Test-Path $ss24Src) -and (Test-Path $ss24Dst)) {
     Get-ChildItem $ss24Dst -Filter *.zdr -File | Where-Object { -not (Test-Path (Join-Path $ss24Src $_.Name)) } })
+# 2026-12-15: the same for our add-on models (only vise_s3_*: other mods' add-ons share the folder)
+$addonDst = "$bin\mods\stream\addon"
+$stale += @(if (Test-Path $addonDst) {
+    Get-ChildItem $addonDst -Filter 'vise_s3_*' -File | Where-Object { -not (Test-Path (Join-Path "$gen\mods\stream\addon" $_.Name)) } })
 
 # What would be installed. The ini goes in when its text differs from the installed one (not by file time).
 $todo = @()
@@ -162,7 +168,7 @@ foreach ($t in $todo) {
 }
 foreach ($f in $stale) {
     New-Item -ItemType Directory -Force $backup | Out-Null; Move-Item $f.FullName $backup -Force
-    Write-Host "Removed a stale ss24 override (moved to $backup): $($f.FullName)"
+    Write-Host "Removed a stale park piece file (moved to $backup): $($f.FullName)"
 }
 # 2026-12-10: 0.10.0-exp put the board on mint_counter_deli_04a.zdr (reverted: that counter is placed in the world)
 $old = "$bin\mods\stream\vise_skate\mint_counter_deli_04a.zdr"

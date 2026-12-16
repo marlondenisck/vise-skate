@@ -17,8 +17,15 @@ use std::path::Path;
 use vicerpf_core::rpf::Archive;
 
 const SEG: usize = 6;
-const CATEGORIES: [(&str, &str); 6] =
-    [("ramps", "Ramps"), ("rails", "Rails"), ("ledges", "Ledges & blocks"), ("bowls", "Bowls / pipes"), ("park", "Park pieces"), ("misc", "Misc")];
+const CATEGORIES: [(&str, &str); 7] = [
+    ("ramps", "Ramps"),
+    ("rails", "Rails"),
+    ("ledges", "Ledges & blocks"),
+    ("bowls", "Bowls / pipes"),
+    ("park", "Park pieces"),
+    ("misc", "Misc"),
+    ("skate3", "Skate 3"),
+];
 const WEAPONS_RPF: &str = "data.rpf/models/weapons.rpf";
 const MAX_MODELS: usize = 64; // src/skate_data.hpp kMaxModels
 const MAX_PER_CATEGORY: usize = 12; // src/skate_data.hpp kMaxPerCategory
@@ -727,6 +734,82 @@ fn park_row(park: &Park, game: &Game, archives: &[Archive], idx: &Drawables, gen
     Ok(r)
 }
 
+// ---- 2026-12-15: Skate 3 park pieces (code/brain/world/skate/notes/2026-12-15-skate3-park-piece.md) ----
+/// A piece tools/skate3/prepare-park-pieces.py ported from the user's disc: GTA frame, origin at the footprint
+/// centre, Skate 3's ground at z 0. Route "donor": `game` is a zero-placement prop its drawable stands in for
+/// (DONOR_DIR, as ss_24's); route "addon": `game` is a model of its own (.zdr + .ztyp in ADDON_DIR).
+struct S3 {
+    id: String,
+    display: String,
+    name: String,
+    source: String,
+    kind: String,
+    mat: u8,
+    game: String,
+    addon: bool,
+    files: Vec<std::path::PathBuf>,
+    tris: Vec<Tri>,
+    rails: usize,
+}
+/// vise-vfs add-on models (generated/, installed to <VISE folder>\mods\stream\addon by install.ps1); ours are vise_s3_*.
+pub const ADDON_DIR: &str = "mods/stream/addon";
+
+/// generated/skate3/park_pieces.json (absent: no Skate 3 pieces, never fatal for the GTA rows).
+fn s3_load(dir: &Path) -> Result<Vec<S3>> {
+    let p = dir.join("park_pieces.json");
+    let Ok(text) = std::fs::read_to_string(&p) else { return Ok(Vec::new()) };
+    let js: serde_json::Value = serde_json::from_str(&text).with_context(|| format!("{}", p.display()))?;
+    let f = |v: &serde_json::Value| v.as_f64().context("not a number");
+    let mut out = Vec::new();
+    for v in js["pieces"].as_array().context("park_pieces.json: no pieces")? {
+        let st = |k: &str| v[k].as_str().map(str::to_string).with_context(|| format!("park_pieces.json: {k}"));
+        let mut tris = Vec::new();
+        for t in v["tris"].as_array().context("tris")? {
+            let c: Vec<V3> = t.as_array().context("tri")?.iter().map(|p| Ok([f(&p[0])?, f(&p[1])?, f(&p[2])?])).collect::<Result<_>>()?;
+            tris.push(<[V3; 3]>::try_from(c).map_err(|_| anyhow!("a triangle without 3 corners"))?);
+        }
+        let route = st("route")?;
+        if route != "donor" && route != "addon" {
+            bail!("park_pieces.json: route {route:?}");
+        }
+        let files = v["files"].as_array().context("files")?.iter().map(|f| f.as_str().map(|f| dir.join(f)).context("file")).collect::<Result<_>>()?;
+        out.push(S3 {
+            id: st("id")?,
+            display: st("display")?,
+            name: st("skate3_name")?,
+            source: st("source")?,
+            kind: st("kind")?,
+            mat: v["material"].as_u64().context("material")? as u8,
+            game: st("name")?,
+            addon: route == "addon",
+            files,
+            tris,
+            rails: v["rails"].as_array().map_or(0, |r| r.len()),
+        });
+    }
+    Ok(out)
+}
+
+/// One Skate 3 piece's row: its collision as one mesh child, z_lift = how far it reaches below its origin, its model
+/// files copied where install.ps1 takes them from.
+fn s3_row(gen: &Path, i: usize, m: &Model, p: &S3) -> Result<Row> {
+    let children = vec![Child { kind: Kind::Bvh, tris: p.tris.clone(), prims: None }];
+    let src = format!("Skate 3 {} ({} grind splines in park_pieces.json)", p.name, p.rails);
+    let mut r = measure(i, m, p.source.clone(), "skate3 parkassets.big".into(), None, children, BTreeMap::new(), &src, 0.0)?;
+    r.z = py_round_n(-r.lo[2], 3) + 0.0;
+    r.key = vicerpf_core::hash::name64(&p.game);
+    r.donor = Some(Box::leak(p.game.clone().into_boxed_str())); // the name the game knows; one per piece, for the run
+    let dir = gen.join(if p.addon { ADDON_DIR } else { DONOR_DIR });
+    std::fs::create_dir_all(&dir)?;
+    for f in &p.files {
+        let out = dir.join(f.file_name().context("file name")?);
+        std::fs::copy(f, &out).with_context(|| format!("{} -> {}", f.display(), out.display()))?;
+        println!("    {}: {}", if p.addon { "add-on model file" } else { "donor override" }, out.display());
+    }
+    println!("    z_lift {:.3}; model {} (0x{:016X})", r.z, p.game, r.key);
+    Ok(r)
+}
+
 /// A drawable entry as a vise-vfs loose stream file: the 16-byte RSC8 header the archive would synthesise
 /// (gen_skateboard_zdr.py rsc8) + the decoded virtual and physical blocks. The TOC words are the block sizes with
 /// version nibbles 0xB / 0x1: every ss_24 .zdr row and the board's carry those [static: ss_merged.rpf toc,
@@ -761,8 +844,11 @@ pub fn run(game: &Game, gen: &Path, bin: &Path, prog: &Progress) -> Result<()> {
     };
     println!("park picks: {} from {} ({} skipped)", picks.len(), labels.display(), skipped.len());
     skipped.iter().for_each(|s| println!("  pick skipped: {s}"));
+    let s3 = s3_load(&gen.join("skate3"))?;
+    println!("skate 3 pieces: {} from {}", s3.len(), gen.join("skate3").join("park_pieces.json").display());
     let mut models: Vec<Model> = CURATED.to_vec();
     models.extend(SS24);
+    models.extend(s3.iter().map(|p| (p.id.as_str(), p.display.as_str(), "skate3", p.name.as_str(), p.kind.as_str(), p.mat, "Skate 3 park piece (user's disc)", 0.0)));
     models.extend(picks.iter().map(|p| (p.name.as_str(), p.display.as_str(), p.group.as_str(), p.name.as_str(), p.kind, p.mat, p.why.as_str(), 0.0)));
     prog.report(0.0, "opening the archives");
     let archives = game.archives(&[])?;
@@ -770,8 +856,14 @@ pub fn run(game: &Game, gen: &Path, bin: &Path, prog: &Progress) -> Result<()> {
     let mut rows = Vec::new();
     // a donor reassigned since the last run must not leave its old override behind (install.ps1 copies the folder)
     let _ = std::fs::remove_dir_all(gen.join(DONOR_DIR));
+    for e in std::fs::read_dir(gen.join(ADDON_DIR)).into_iter().flatten().flatten() {
+        if e.file_name().to_string_lossy().starts_with("vise_s3_") {
+            let _ = std::fs::remove_file(e.path()); // ours only: other add-ons may share the folder
+        }
+    }
     let park = park_load(game, &archives).map_err(|e| println!("  ss_24 pieces skipped: {e}")).ok();
     let is_park = |i: usize| (CURATED.len()..CURATED.len() + SS24.len()).contains(&i);
+    let s3_at = CURATED.len() + SS24.len();
     for (i, m) in models.iter().enumerate() {
         prog.report_n(i, models.len(), 5.0, 95.0, &format!("{} ({} / {})", m.0, i + 1, models.len()));
         // the plugin rejects the whole file past these (src/skate_data.hpp kMaxModels / kMaxPerCategory)
@@ -782,6 +874,7 @@ pub fn run(game: &Game, gen: &Path, bin: &Path, prog: &Progress) -> Result<()> {
         let row = match (&park, is_park(i)) {
             (Some(p), true) => park_row(p, game, &archives, &idx, gen, i, m, SS24_DONOR[i - CURATED.len()]),
             (None, true) => continue,
+            _ if (s3_at..s3_at + s3.len()).contains(&i) => s3_row(gen, i, m, &s3[i - s3_at]),
             _ => model_row(game, &archives, &idx, i, m),
         };
         match row {
@@ -926,6 +1019,42 @@ mod tests {
         assert_eq!((p[0].name.as_str(), p[0].display.as_str(), p[0].group.as_str(), p[0].kind, p[0].mat), ("bridge_a", "Drawbridge", "rails", "rail", 55));
         assert_eq!((p[1].name.as_str(), p[1].display.as_str(), p[1].kind, p[1].mat), ("prop_am_rub_litter_33a", "prop_am_rub_litter_33a", "ledge", 1));
         assert_eq!(skipped.len(), 5, "{skipped:?}"); // static, unknown key, dup, curated, bad category
+    }
+
+    #[test]
+    fn s3_pieces_load_and_measure() {
+        let dir = std::env::temp_dir().join(format!("vise-skate-s3-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        assert!(s3_load(&dir).unwrap().is_empty(), "no json: no pieces");
+        // a 2 x 1 m wedge rising to 0.5 m along +y, 0.1 m below its origin
+        let piece = |route: &str, name: &str, files: &str| {
+            format!(
+                r#"{{"id":"s3_t","display":"T","skate3_name":"t_Downtown","source":"x.rx2","kind":"ramp","material":1,
+                "route":"{route}","name":"{name}","files":[{files}],"rails":[{{"points":[]}}],"tris":[
+                [[-1,-0.5,-0.1],[1,-0.5,-0.1],[1,0.5,0.5]],[[-1,-0.5,-0.1],[1,0.5,0.5],[-1,0.5,0.5]]]}}"#
+            )
+        };
+        let js = format!(
+            r#"{{"version":1,"pieces":[{},{}]}}"#,
+            piece("donor", "prop_x", r#""donor/prop_x.zdr""#),
+            piece("addon", "vise_s3_t", r#""addon/vise_s3_t.zdr","addon/vise_s3_t.ztyp""#)
+        );
+        std::fs::write(dir.join("park_pieces.json"), js).unwrap();
+        for (d, f) in [("donor", "prop_x.zdr"), ("addon", "vise_s3_t.zdr"), ("addon", "vise_s3_t.ztyp")] {
+            std::fs::create_dir_all(dir.join(d)).unwrap();
+            std::fs::write(dir.join(d).join(f), f).unwrap();
+        }
+        let p = s3_load(&dir).unwrap();
+        assert_eq!((p.len(), p[0].tris.len(), p[0].rails, p[0].mat, p[0].addon, p[1].addon), (2, 2, 1, 1, false, true));
+        for (k, name) in [(0, "prop_x"), (1, "vise_s3_t")] {
+            let m: Model = (&p[k].id, &p[k].display, "skate3", &p[k].name, &p[k].kind, p[k].mat, "", 0.0);
+            let r = s3_row(&dir, 0, &m, &p[k]).unwrap();
+            assert_eq!((r.z, r.key, r.donor), (0.1, vicerpf_core::hash::name64(name), Some(name)));
+        }
+        assert_eq!(std::fs::read(dir.join(DONOR_DIR).join("prop_x.zdr")).unwrap(), b"prop_x.zdr");
+        assert_eq!(std::fs::read(dir.join(ADDON_DIR).join("vise_s3_t.ztyp")).unwrap(), b"vise_s3_t.ztyp");
+        assert!(CATEGORIES.iter().any(|c| c.0 == "skate3"));
+        std::fs::remove_dir_all(&dir).unwrap();
     }
 
     #[test]

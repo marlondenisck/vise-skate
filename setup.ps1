@@ -340,6 +340,13 @@ try {
             if ($Force) { $prep += @('--redo', 'disc') }
             Set-VsProgressRange 15 100
             if ((Invoke-Native $C.SkatePython $prep) -ne 0) { throw 'Skate 3 data preparation failed (log above)' }
+            # 2026-12-15: Skate 3 park pieces for the park editor (generated\skate3; gen-ramps turns them into rows, so
+            # it runs again). Route: VISE_SKATE_PARK_ROUTE = donor (default) | addon. A failure only leaves them out.
+            $disc = if (Test-Path -LiteralPath $C.SkateDisc -PathType Container) { $C.SkateDisc } else { Join-Path $Gen 'work\skate3\disc' }
+            $pieces = @('-I', '-B', (Join-Path $Repo 'tools\skate3\prepare-park-pieces.py'), '--parkassets', (Join-Path $disc 'data\content\parkassets.big'),
+                        '--vicerpf', $C.Vicerpf, '--game', $C.GameDir, '--out', (Join-Path $Gen 'skate3'), '--donor-tree', $donor)
+            if ((Invoke-Native $C.SkatePython $pieces) -ne 0) { Write-Host '    Skate 3 park pieces failed (log above): the park editor goes without them' }
+            else { Remove-Item -Force -ErrorAction SilentlyContinue (Join-Path $Gen 'data\ramp_models.bin') }
             End-VsStep done "-> $($C.SkateDataDir)"
         } finally { $env:PYTHONDONTWRITEBYTECODE = $old }
     }

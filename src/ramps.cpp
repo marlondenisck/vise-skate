@@ -823,6 +823,10 @@ void vfs_scan() {
 // request first would load the stock prop and vise-vfs would then skip the override for the session
 // (2026-12-10-ztyp-custom-board.md). False while waiting; a skipped or failed bind (or none in 120 s) greys the model
 // out through fail(Give::model), and so does an ss24_ row whose override file is missing. Other models are not affected.
+// 2026-12-15: a Skate 3 piece (id s3_) is either a donor override like ss_24's or, generated with --route addon, a model
+// of its own named vise_s3_*: <name>.zdr + .ztyp in mods\stream\addon (vise-vfs "registered_addon" = ready).
+static bool addon(const ramp_data::Model& md) { return !std::strncmp(md.name, "vise_s3_", 8); }
+
 bool donor_ready(Placed& p) {
     State& s = S();
     const int m = p.model;
@@ -830,10 +834,17 @@ bool donor_ready(Placed& p) {
     const ULONGLONG now = GetTickCount64();
     if (s.vfs[m] == State::Vfs::unchecked) {
         const std::string n = md.name;
-        const std::wstring f = s.bin + L"\\mods\\stream\\vise_skate\\ss24\\" + std::wstring(n.begin(), n.end()) + L".zdr";
+        const std::wstring f = s.bin + (addon(md) ? L"\\mods\\stream\\addon\\" : L"\\mods\\stream\\vise_skate\\ss24\\") +
+                               std::wstring(n.begin(), n.end()) + L".zdr";
         const bool donor = GetFileAttributesW(f.c_str()) != INVALID_FILE_ATTRIBUTES;
         s.vfs_since[m] = now;
-        if (!donor && !std::strncmp(md.id, "ss24_", 5)) {  // its override is missing: the stock donor would show
+        if (!donor && addon(md)) {  // 2026-12-15: a Skate 3 piece is its own add-on model: nothing to spawn without it
+            s.vfs[m] = State::Vfs::bad;
+            fail(p, "add-on model file missing (install skipped mods\\stream\\addon?)", false, Give::model);
+            return false;
+        }
+        // its override is missing: the stock donor would show
+        if (!donor && (!std::strncmp(md.id, "ss24_", 5) || !std::strncmp(md.id, "s3_", 3))) {
             s.vfs[m] = State::Vfs::bad;
             fail(p, "override file missing (install skipped mods\\stream\\vise_skate\\ss24?): the stock donor would show",
                  false, Give::model);
@@ -850,7 +861,8 @@ bool donor_ready(Placed& p) {
     }
     const char* k = s.vfs_kind[m];
     char why[96];
-    if (!std::strcmp(k, "replaced_late") || !std::strcmp(k, "intercepted_at_mount") || !std::strcmp(k, "bound")) {
+    if (!std::strcmp(k, "replaced_late") || !std::strcmp(k, "intercepted_at_mount") || !std::strcmp(k, "bound") ||
+        (addon(md) && !std::strcmp(k, "registered_addon"))) {
         s.vfs[m] = State::Vfs::good;
         RLOGI("'%s': vise-vfs %s %s.zdr after %llu ms: requesting it", md.id, k, md.name, now - s.vfs_since[m]);
         return true;

@@ -26,6 +26,7 @@ NEEDED = [
     'data/big/db.big', 'data/big/fedata.big', 'data/big/fedynamic.big', 'data/big/fetexture.big',
     'data/big/miscboot.big', 'data/big/miscload.big',
     'data/content/createacharacter.big', 'data/content/marquee.big',
+    'data/content/parkassets.big',  # 2026-12-15: Create-a-Park pieces (prepare-park-pieces.py)
     'data/audio/audiofiles.big', 'data/audio/grains.big', 'data/audio/wheels.big', 'data/audio/MixMapSK8.mxb',
 ]
 
