@@ -52,7 +52,6 @@ PROPS = 'levels.rpf/levels/americas/props'
 # each pair built); a piece missing here has no such donor: the donor route skips it, the addon route builds it.
 DONORS = {
     's3_steepramp_md': ('prefab_am_vertical_launch_frame_01', f'{PROPS}/vehicles_static/am_boats.rpf/prefab_am_vertical_launch_frame_01.zdr', (0.100, 0.028, 6.530, 8.155)),
-    's3_bank_lrg': ('mint_door_roller_02a_10mx6m5xm5', f'{PROPS}/doors/am_door_roller.rpf/mint_door_roller_02a_10mx6m5xm5.zdr', (0.005, -0.315, 3.548, 6.165)),
     's3_kicker_dmo': ('mint_machinery_paper_03e', f'{PROPS}/industrial/am_machinery.rpf/mint_machinery_paper_03e.zdr', (-0.244, 0.000, 3.417, 4.152)),
     's3_qp_vert': ('prefab_am_lifeboatcranes_01', f'{PROPS}/vehicles_static/am_boats.rpf/prefab_am_lifeboatcranes_01.zdr', (0.000, 0.000, 4.072, 6.122)),
     's3_hubba': ('prefab_am_subs_gantry_03a', f'{PROPS}/industrial/am_substation.rpf/prefab_am_subs_gantry_03a.zdr', (0.000, 0.000, 0.006, 4.824)),
