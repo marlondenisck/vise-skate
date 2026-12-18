@@ -3201,10 +3201,11 @@ void set_entity_rails(const std::vector<EntityRail>& in) {
 // end 2026-12-09 entity bounds
 
 // 2026-12-09 rail-editor: user-authored object rails (see world_rails.hpp set_object_rails, object_rails.cpp).
-void set_object_rails(const std::vector<ObjectRail>& in) {
+// 2026-12-17: shared by set_ramp_rails (the placed Skate 3 pieces' rails), each set keeps its own src prefix.
+static void set_keyed_rails(const std::vector<ObjectRail>& in, const std::string& prefix, const char* what) {
     State& s = S();
     const ULONGLONG now = GetTickCount64();
-    auto is_object = [](const Rail& r) { return r.kind == 3 && r.src.rfind("object:", 0) == 0; };
+    auto is_object = [&prefix](const Rail& r) { return r.kind == 3 && r.src.rfind(prefix, 0) == 0; };
     std::unordered_set<uint64_t> want;
     want.reserve(in.size() * 2);
     for (const ObjectRail& e : in) want.insert(e.key);
@@ -3233,7 +3234,7 @@ void set_object_rails(const std::vector<ObjectRail>& in) {
         r.open_side = e.open_side ? e.open_side : 3;
         r.key = e.key;
         r.seen = now;
-        r.src = "object:" + e.src;
+        r.src = prefix + e.src;
         if (!finish_rail(r)) {
             ++bad;
             continue;
@@ -3247,9 +3248,11 @@ void set_object_rails(const std::vector<ObjectRail>& in) {
     }
     if (added || dropped) {
         s.set_dirty = true;
-        RLOGI("object rails: %zu added, %zu dropped, %zu invalid (%zu requested)", added, dropped, bad, in.size());
+        RLOGI("%s rails: %zu added, %zu dropped, %zu invalid (%zu requested)", what, added, dropped, bad, in.size());
     }
 }
+void set_object_rails(const std::vector<ObjectRail>& in) { set_keyed_rails(in, "object:", "object"); }
+void set_ramp_rails(const std::vector<ObjectRail>& in) { set_keyed_rails(in, "ramp:", "ramp"); }
 // end 2026-12-09 rail-editor
 
 // 2026-12-09 automesh: second-pass edge rails (see world_rails.hpp set_edge_rails / coverage).

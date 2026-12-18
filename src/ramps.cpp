@@ -6,6 +6,7 @@
 #include "board.hpp"  // board::spawn_* (the task-token create path)
 #include "skate_data.hpp"  // 2026-12-09 runtime-data: the model table from ramp_models.bin
 #include "ramps_store.hpp"
+#include "world_rails.hpp"  // 2026-12-17: rails::set_ramp_rails (the pieces' grind rails)
 
 #ifndef WIN32_LEAN_AND_MEAN
 #  define WIN32_LEAN_AND_MEAN
@@ -162,6 +163,8 @@ struct State {
     Op op = Op::place;
     bool op_pending = false;
     uint64_t emit_sig = 0;
+    ULONGLONG next_rails = 0;  // 2026-12-17: send_rails refresh
+    bool rails_sent = false;
     std::vector<int> emit;  // indices emitted at the last tick
     // stats
     uint32_t created = 0, recreated = 0, deleted = 0, failed = 0, pushes = 0;
@@ -1048,10 +1051,10 @@ void init(const vise_host_api_v1* host, const std::wstring& ini, const std::wstr
     }
     RLOGI("config: ramps=%d collision=%d place %.1f m, rotate %.0f deg, pick %.0f m, stream in %.0f / out %.0f m, "
           "collision within %.0f m, max %d, clear margin %.2f m above %.2f m, apron %d, load %d ticks, check %d ms; "
-          "%d models (%u collision triangles): %s",
+          "%d models (%u collision triangles, %zu grind rails): %s",
           c.on ? 1 : 0, c.collision ? 1 : 0, c.place_dist, c.rotate_deg, c.pick_radius, c.stream_in, c.stream_out,
           c.world_radius, c.max, c.clear_margin, c.clear_above, c.apron ? 1 : 0, c.load_ticks, c.check_ms, kModelCount,
-          tris, list.c_str());
+          tris, rt.rails.size(), list.c_str());
     if (s.no_models) {
         RLOGW("no ramp models (%s): ramps off, the Ramps page says \"Ramp models not generated: run Setup\"; %ls is "
               "left as it is",
@@ -1065,9 +1068,47 @@ void init(const vise_host_api_v1* host, const std::wstring& ini, const std::wstr
 bool enabled() { return S().cfg.on; }
 bool models_missing() { return S().no_models; }
 
+// 2026-12-17: the emitted pieces' grind rails (Skate 3 splines in ramp_models.bin) -> world_rails in world space, so
+// rails and copings grind as drawn instead of only where the runtime finds a lip on the collision. Sent when the
+// emitted set changes (a moved piece has a new rev: new keys) and once a second (keeps them fresh). No natives.
+void send_rails(ULONGLONG now, bool changed) {
+    State& s = S();
+    if (!changed && now < s.next_rails) return;
+    s.next_rails = now + 1000;
+    const ramp_data::Table& rt = ramp_data::table();
+    std::vector<rails::ObjectRail> out;
+    for (int i : s.emit) {
+        const Placed& p = s.placed[static_cast<size_t>(i)];
+        const ramp_data::Model& md = kModels[p.model];
+        for (uint32_t k = 0; k < md.rail_count && k < 255; ++k) {
+            const ramp_data::Rail& r = rt.rails[md.rail_first + k];
+            rails::ObjectRail o;
+            o.width = r.width * p.scale;
+            o.profile = r.profile;
+            o.open_side = r.open;
+            o.key = 0xA5ull << 56 | static_cast<uint64_t>(p.id & 0xFFFFFFu) << 32 | static_cast<uint64_t>(p.rev & 0xFFFFFFu) << 8 | k;
+            for (uint32_t j = 0; j < r.count; ++j) {
+                SvVec3 w{};
+                to_world(p, &rt.rail_pts[(static_cast<size_t>(r.first) + j) * 3], w);
+                o.pts.push_back({w.x, w.y, w.z});
+            }
+            char b[96];
+            std::snprintf(b, sizeof(b), "%s#%u.%u", md.id, p.id, k);
+            o.src = b;
+            out.push_back(std::move(o));
+        }
+    }
+    if (out.empty() && !s.rails_sent) return;
+    rails::set_ramp_rails(out);
+    s.rails_sent = !out.empty();
+}
+
 bool tick(const vise::NativeHandle& ped, float qx, float qy) {
     State& s = S();
-    if (!s.host || !s.cfg.on) return false;
+    if (!s.host || !s.cfg.on) {
+        if (s.rails_sent) rails::set_ramp_rails({}), s.rails_sent = false;
+        return false;
+    }
     pending_tick();
     orphans_tick();
     if (s.op_pending) {
@@ -1162,6 +1203,7 @@ bool tick(const vise::NativeHandle& ped, float qx, float qy) {
         }
     }
     sig ^= s.emit.size();
+    send_rails(now, sig != s.emit_sig);
     if (now >= s.next_stats && !s.placed.empty()) {
         s.next_stats = now + 30000;
         log_stats("30 s");

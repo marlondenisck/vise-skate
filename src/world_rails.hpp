@@ -152,6 +152,9 @@ struct ObjectRail {
 };
 void set_object_rails(const std::vector<ObjectRail>& rails);
 // end 2026-12-09 rail-editor
+// 2026-12-17: the grind rails of placed park pieces (ramps.cpp: Skate 3 splines from ramp_models.bin), world space;
+// same rules as set_object_rails, src "ramp:<src>". Tick only; no natives.
+void set_ramp_rails(const std::vector<ObjectRail>& rails);
 
 // 2026-12-09 automesh: second-pass skatable edges (world_edges.cpp): measured top strips of raised features (ridge:
 // both long edges open; ledge: the drop side only). Rail kind 5 "edge", push kind 20 (collision view: orange).

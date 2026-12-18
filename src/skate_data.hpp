@@ -111,6 +111,15 @@ struct Model {
     uint32_t first, count;         // triangles in tris (9 floats each)
     uint8_t category;              // index into categories (2026-12-09 forge)
     float z_lift;                  // origin height above the probed ground on placement (m)
+    uint32_t rail_first = 0, rail_count = 0;  // 2026-12-17: grind rails in Table::rails (Skate 3 pieces)
+};
+
+// 2026-12-17: a grind rail of a model (a Skate 3 piece's spline), model space, as world_rails ObjectRail takes it.
+struct Rail {
+    uint8_t profile;  // 0 rail (tube), 1 lip (ledge edge, coping)
+    uint8_t open;     // bit 0 left of the travel drops, bit 1 right
+    float width;
+    uint32_t first, count;  // points (3 floats each) in Table::rail_pts
 };
 
 struct Category {
@@ -124,6 +133,8 @@ struct Table {
     std::vector<Model> models;
     std::vector<float> tris;  // 9 floats per triangle, model space
     std::string strings;      // all names, NUL-separated (the Model / Category pointers point here)
+    std::vector<Rail> rails;        // 2026-12-17, by model (Model::rail_first / rail_count)
+    std::vector<float> rail_pts;    // 3 floats per point
 };
 
 bool parse(std::vector<uint8_t> file, Table& out);

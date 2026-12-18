@@ -154,6 +154,29 @@ static void self_tests() {
               t.models.empty());
         CHECK(!ramp_data::parse(file("SKRM", 1, ramp_payload(0, 2, 5)), t) && t.info.status == Status::bad_payload);
         CHECK(!ramp_data::parse(file("SKRM", 0, ramp_payload(0, 2, 0)), t) && t.models.empty());
+        // 2026-12-17: the optional grind rail section (Skate 3 pieces)
+        auto with_rails = [](uint8_t model, uint8_t profile, uint8_t open, uint32_t npts, bool trailing) {
+            W w;
+            w.b = ramp_payload(0, 2, 0);
+            w.put<uint32_t>(2);
+            for (int k = 0; k < 2; ++k) {
+                w.put<uint8_t>(model), w.put<uint8_t>(profile), w.put<uint8_t>(open), w.put(0.05f), w.put(npts);
+                for (uint32_t i = 0; i < npts * 3; ++i) w.put(static_cast<float>(i) + k);
+            }
+            if (trailing) w.put<uint8_t>(0);
+            return w.b;
+        };
+        CHECK(ramp_data::parse(file("SKRM", 1, with_rails(0, 1, 2, 3, false)), t) && t.rails.size() == 2 &&
+              t.rail_pts.size() == 18 && t.models.size() == 1 && t.models[0].rail_first == 0 && t.models[0].rail_count == 2);
+        if (t.rails.size() == 2)
+            CHECK(t.rails[1].first == 3 && t.rails[1].count == 3 && t.rails[1].profile == 1 && t.rails[1].open == 2 &&
+                  t.rail_pts[9] == 1.0f && t.rails[0].width == 0.05f);
+        CHECK(ramp_data::parse(file("SKRM", 1, ramp_payload(0, 2, 0)), t) && t.rails.empty() && t.models[0].rail_count == 0);
+        CHECK(!ramp_data::parse(file("SKRM", 1, with_rails(1, 1, 2, 3, false)), t) && t.rails.empty());  // no model 1
+        CHECK(!ramp_data::parse(file("SKRM", 1, with_rails(0, 2, 2, 3, false)), t));                      // profile
+        CHECK(!ramp_data::parse(file("SKRM", 1, with_rails(0, 1, 0, 3, false)), t));                      // open
+        CHECK(!ramp_data::parse(file("SKRM", 1, with_rails(0, 1, 2, 1, false)), t));                      // 1 point
+        CHECK(!ramp_data::parse(file("SKRM", 1, with_rails(0, 1, 2, 3, true)), t));                       // trailing byte
         // 2026-12-14: the empty palette (categories, no triangles, no models) is a valid file, not a missing one
         W e;
         e.put<uint32_t>(1);

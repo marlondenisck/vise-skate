@@ -264,6 +264,8 @@ bool parse(std::vector<uint8_t> file, Table& out) {
     out.models.clear();
     out.tris.clear();
     out.strings.clear();
+    out.rails.clear();
+    out.rail_pts.clear();
     const uint8_t* pl = nullptr;
     size_t pn = 0;
     skate_data::LoadInfo& li = out.info;
@@ -274,6 +276,8 @@ bool parse(std::vector<uint8_t> file, Table& out) {
         out.models.clear();
         out.tris.clear();
         out.strings.clear();
+        out.rails.clear();
+        out.rail_pts.clear();
         return skate_data::fail(li, Status::bad_payload, why);
     };
     skate_data::Reader r{pl, pn};
@@ -314,6 +318,34 @@ bool parse(std::vector<uint8_t> file, Table& out) {
         m.count = r.u32();
         m.category = r.u8();
         m.z_lift = r.f32();
+    }
+    // 2026-12-17: optional grind rail section (Skate 3 pieces): u32 count, per rail u8 model, u8 profile, u8 open,
+    // f32 width, u32 points, points x 3 f32; rails come grouped by model in row order (vise-skate-gen ramps.rs)
+    if (!r.bad && !r.done()) {
+        const uint32_t nr = r.count(11);
+        out.rails.reserve(nr);
+        int last = -1;
+        for (uint32_t i = 0; i < nr && !r.bad; ++i) {
+            const uint8_t mi = r.u8();
+            Rail x{};
+            x.profile = r.u8();
+            x.open = r.u8();
+            x.width = r.f32();
+            x.count = r.count(12);
+            x.first = static_cast<uint32_t>(out.rail_pts.size() / 3);
+            if (mi >= li.count || static_cast<int>(mi) < last || x.profile > 1 || x.open < 1 || x.open > 3 || x.count < 2 ||
+                x.count > 4096 || !skate_data::finite(x.width))
+                return bad("rail " + std::to_string(i) + ": model / profile / open / points out of range");
+            for (uint32_t k = 0; k < x.count * 3; ++k) {
+                const float v = r.f32();
+                if (!skate_data::finite(v)) r.bad = true;
+                out.rail_pts.push_back(v);
+            }
+            Model& m = out.models[mi];
+            if (static_cast<int>(mi) != last) m.rail_first = static_cast<uint32_t>(out.rails.size()), last = mi;
+            ++m.rail_count;
+            out.rails.push_back(x);
+        }
     }
     if (!r.done()) return bad("model table does not parse");
     // the checks the old compiled-in table had as static_asserts, and the bounds the code relies on

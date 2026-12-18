@@ -17,14 +17,14 @@ use std::path::Path;
 use vicerpf_core::rpf::Archive;
 
 const SEG: usize = 6;
-const CATEGORIES: [(&str, &str); 7] = [
+// 2026-12-17: the Skate 3 pieces go into these by their kind (park_pieces.json "category"), not a 7th tab of their own
+const CATEGORIES: [(&str, &str); 6] = [
     ("ramps", "Ramps"),
     ("rails", "Rails"),
     ("ledges", "Ledges & blocks"),
     ("bowls", "Bowls / pipes"),
     ("park", "Park pieces"),
     ("misc", "Misc"),
-    ("skate3", "Skate 3"),
 ];
 const WEAPONS_RPF: &str = "data.rpf/models/weapons.rpf";
 const MAX_MODELS: usize = 64; // src/skate_data.hpp kMaxModels
@@ -585,6 +585,7 @@ struct Row {
     tris: Vec<Tri>, // rounded to 4 decimals (the Python's row 'tris')
     z: f64,         // z_lift (the model's, or measured for an ss_24 piece)
     donor: Option<&'static str>, // 2026-12-14: the prop whose drawable vise-vfs replaces with this one (ss_24)
+    rails: Vec<S3Rail>,          // 2026-12-17: grind rails in model space (Skate 3 pieces; empty for the others)
 }
 
 /// One model's row: its drawable found, the bound decoded and measured.
@@ -626,7 +627,7 @@ fn measure(i: usize, m: &Model, entry: String, meta: String, arch: Option<(V3, V
     println!("    bbox {lo:.3?}..{hi:.3?}; archetype {alo:.3?}..{ahi:.3?} ({meta})");
     println!("    forward {}{} ({:.2}, {:.2}); top along forward: {prof:?}", if sgn > 0 { '+' } else { '-' }, ['x', 'y'][ax], acc[0], acc[1]);
     let tris = tris.iter().map(|t| t.map(|v| v.map(|c| py_round_n(c, 4)))).collect();
-    Ok(Row { i, key, entry, meta, alo, ahi, lo, hi, ax, sgn, prof, counts, st, up, down, tris, z, donor: None })
+    Ok(Row { i, key, entry, meta, alo, ahi, lo, hi, ax, sgn, prof, counts, st, up, down, tris, z, donor: None, rails: Vec::new() })
 }
 
 // ---- 2026-12-14: the ss_24 skate park's own pieces (code/brain/world/skate/notes/2026-12-14-map-piece-copy.md) ----
@@ -749,7 +750,17 @@ struct S3 {
     addon: bool,
     files: Vec<std::path::PathBuf>,
     tris: Vec<Tri>,
-    rails: usize,
+    cat: String,
+    rails: Vec<S3Rail>,
+}
+/// A grind rail of a piece (its decoded spline), model space: profile 0 rail / 1 lip, open = which sides drop (bit 0
+/// left of the travel, bit 1 right), as world_rails.hpp ObjectRail takes them.
+#[derive(Clone, Debug, PartialEq)]
+struct S3Rail {
+    points: Vec<V3>,
+    profile: u8,
+    open: u8,
+    width: f64,
 }
 /// vise-vfs add-on models (generated/, installed to <VISE folder>\mods\stream\addon by install.ps1); ours are vise_s3_*.
 pub const ADDON_DIR: &str = "mods/stream/addon";
@@ -772,6 +783,19 @@ fn s3_load(dir: &Path) -> Result<Vec<S3>> {
         if route != "donor" && route != "addon" {
             bail!("park_pieces.json: route {route:?}");
         }
+        let cat = st("category")?;
+        if !CATEGORIES.iter().any(|c| c.0 == cat) {
+            bail!("park_pieces.json: category {cat:?}");
+        }
+        let mut rails = Vec::new();
+        for r in v["rails"].as_array().into_iter().flatten() {
+            let points: Vec<V3> = r["points"].as_array().context("rail points")?.iter().map(|p| Ok([f(&p[0])?, f(&p[1])?, f(&p[2])?])).collect::<Result<_>>()?;
+            let (profile, open) = (r["profile"].as_u64().unwrap_or(0), r["open"].as_u64().unwrap_or(3));
+            if points.len() < 2 || points.len() > 4096 || profile > 1 || !(1..=3).contains(&open) {
+                continue; // runtime limits (skate_data.cpp): not a rail it takes
+            }
+            rails.push(S3Rail { points, profile: profile as u8, open: open as u8, width: r["width"].as_f64().unwrap_or(0.05) });
+        }
         let files = v["files"].as_array().context("files")?.iter().map(|f| f.as_str().map(|f| dir.join(f)).context("file")).collect::<Result<_>>()?;
         out.push(S3 {
             id: st("id")?,
@@ -784,7 +808,8 @@ fn s3_load(dir: &Path) -> Result<Vec<S3>> {
             addon: route == "addon",
             files,
             tris,
-            rails: v["rails"].as_array().map_or(0, |r| r.len()),
+            cat,
+            rails,
         });
     }
     Ok(out)
@@ -794,9 +819,12 @@ fn s3_load(dir: &Path) -> Result<Vec<S3>> {
 /// files copied where install.ps1 takes them from.
 fn s3_row(gen: &Path, i: usize, m: &Model, p: &S3) -> Result<Row> {
     let children = vec![Child { kind: Kind::Bvh, tris: p.tris.clone(), prims: None }];
-    let src = format!("Skate 3 {} ({} grind splines in park_pieces.json)", p.name, p.rails);
+    let src = format!("Skate 3 {} ({} grind rails in park_pieces.json)", p.name, p.rails.len());
     let mut r = measure(i, m, p.source.clone(), "skate3 parkassets.big".into(), None, children, BTreeMap::new(), &src, 0.0)?;
-    r.z = py_round_n(-r.lo[2], 3) + 0.0;
+    // Skate 3's origin height is its ground: a ledge's skirt below it (0.75 / 2.25 m, made to sit flush on raised pads)
+    // stays under the ground; a z_lift would stand the ledge on it
+    r.z = 0.0;
+    r.rails = p.rails.iter().take(255).cloned().collect();
     r.key = vicerpf_core::hash::name64(&p.game);
     r.donor = Some(Box::leak(p.game.clone().into_boxed_str())); // the name the game knows; one per piece, for the run
     let dir = gen.join(if p.addon { ADDON_DIR } else { DONOR_DIR });
@@ -851,7 +879,7 @@ pub fn run(game: &Game, gen: &Path, bin: &Path, prog: &Progress) -> Result<()> {
     println!("skate 3 pieces: {} from {}", s3.len(), gen.join("skate3").join("park_pieces.json").display());
     let mut models: Vec<Model> = CURATED.to_vec();
     models.extend(SS24);
-    models.extend(s3.iter().map(|p| (p.id.as_str(), p.display.as_str(), "skate3", p.name.as_str(), p.kind.as_str(), p.mat, "Skate 3 park piece (user's disc)", 0.0)));
+    models.extend(s3.iter().map(|p| (p.id.as_str(), p.display.as_str(), p.cat.as_str(), p.name.as_str(), p.kind.as_str(), p.mat, "Skate 3 park piece (user's disc)", 0.0)));
     models.extend(picks.iter().map(|p| (p.name.as_str(), p.display.as_str(), p.group.as_str(), p.name.as_str(), p.kind, p.mat, p.why.as_str(), 0.0)));
     prog.report(0.0, "opening the archives");
     let archives = game.archives(&[])?;
@@ -926,6 +954,22 @@ pub fn run(game: &Game, gen: &Path, bin: &Path, prog: &Progress) -> Result<()> {
         w.u8(CATEGORIES.iter().position(|c| c.0 == group).context("category")? as u8);
         f4(&mut w, r.z);
         first += r.tris.len() as u32;
+    }
+    // 2026-12-17: grind rails per model (Skate 3 splines), an optional trailing section: written only when there are
+    // any, so a palette without them keeps the Python reference's bytes. u32 count, then per rail: u8 model (row
+    // index), u8 profile, u8 open, f32 width, u32 points, points x 3 f32 (model space).
+    let rails: Vec<(usize, &S3Rail)> = rows.iter().enumerate().flat_map(|(k, r)| r.rails.iter().map(move |x| (k, x))).collect();
+    if !rails.is_empty() {
+        w.u32(rails.len() as u32);
+        for (k, x) in &rails {
+            w.u8(*k as u8);
+            w.u8(x.profile);
+            w.u8(x.open);
+            f4(&mut w, x.width);
+            w.u32(x.points.len() as u32);
+            x.points.iter().flatten().for_each(|&c| f4(&mut w, c));
+        }
+        println!("grind rails: {} on {} models", rails.len(), rows.iter().filter(|r| !r.rails.is_empty()).count());
     }
     let data = gen.join("data");
     let bin = data.join("ramp_models.bin");
@@ -1032,9 +1076,11 @@ mod tests {
         // a 2 x 1 m wedge rising to 0.5 m along +y, 0.1 m below its origin
         let piece = |route: &str, name: &str, files: &str| {
             format!(
-                r#"{{"id":"s3_t","display":"T","skate3_name":"t_Downtown","source":"x.rx2","kind":"ramp","material":1,
-                "route":"{route}","name":"{name}","files":[{files}],"rails":[{{"points":[]}}],"tris":[
-                [[-1,-0.5,-0.1],[1,-0.5,-0.1],[1,0.5,0.5]],[[-1,-0.5,-0.1],[1,0.5,0.5],[-1,0.5,0.5]]]}}"#
+                r#"{{"id":"s3_t","display":"T","skate3_name":"t_Downtown","source":"x.rx2","kind":"ramp","material":1,"category":"ramps",
+                "route":"{route}","name":"{name}","files":[{files}],"tris":[
+                [[-1,-0.5,-0.1],[1,-0.5,-0.1],[1,0.5,0.5]],[[-1,-0.5,-0.1],[1,0.5,0.5],[-1,0.5,0.5]]],"rails":[
+                {{"points":[]}},{{"points":[[-1,0.5,0.5],[1,0.5,0.5]],"profile":1,"open":2,"width":0.05}},
+                {{"points":[[0,0,0],[1,0,0]],"profile":4}}]}}"#
             )
         };
         let js = format!(
@@ -1048,15 +1094,20 @@ mod tests {
             std::fs::write(dir.join(d).join(f), f).unwrap();
         }
         let p = s3_load(&dir).unwrap();
-        assert_eq!((p.len(), p[0].tris.len(), p[0].rails, p[0].mat, p[0].addon, p[1].addon), (2, 2, 1, 1, false, true));
+        // the empty and the bad-profile rails are dropped, the lip kept
+        assert_eq!((p.len(), p[0].tris.len(), p[0].rails.len(), p[0].mat, p[0].addon, p[1].addon), (2, 2, 1, 1, false, true));
+        assert_eq!(p[0].rails[0], S3Rail { points: vec![[-1.0, 0.5, 0.5], [1.0, 0.5, 0.5]], profile: 1, open: 2, width: 0.05 });
         for (k, name) in [(0, "prop_x"), (1, "vise_s3_t")] {
-            let m: Model = (&p[k].id, &p[k].display, "skate3", &p[k].name, &p[k].kind, p[k].mat, "", 0.0);
+            let m: Model = (&p[k].id, &p[k].display, &p[k].cat, &p[k].name, &p[k].kind, p[k].mat, "", 0.0);
             let r = s3_row(&dir, 0, &m, &p[k]).unwrap();
-            assert_eq!((r.z, r.key, r.donor), (0.1, vicerpf_core::hash::name64(name), Some(name)));
+            // z_lift 0: the 0.1 m below the origin is Skate 3's skirt under the ground
+            assert_eq!((r.z, r.key, r.donor, r.rails.len()), (0.0, vicerpf_core::hash::name64(name), Some(name), 1));
         }
         assert_eq!(std::fs::read(dir.join(DONOR_DIR).join("prop_x.zdr")).unwrap(), b"prop_x.zdr");
         assert_eq!(std::fs::read(dir.join(ADDON_DIR).join("vise_s3_t.ztyp")).unwrap(), b"vise_s3_t.ztyp");
-        assert!(CATEGORIES.iter().any(|c| c.0 == "skate3"));
+        // an unknown category is refused (the plugin would reject the whole file)
+        std::fs::write(dir.join("park_pieces.json"), std::fs::read_to_string(dir.join("park_pieces.json")).unwrap().replace("\"ramps\"", "\"skate3\"")).unwrap();
+        assert!(s3_load(&dir).is_err());
         // malformed json is an error here; run() logs it and goes on without the Skate 3 rows
         std::fs::write(dir.join("park_pieces.json"), "{\"version\":1,\"pieces\":[{\"id\":1}]").unwrap();
         assert!(s3_load(&dir).is_err());
