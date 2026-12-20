@@ -391,7 +391,7 @@ Config load_config(const std::wstring& path, const std::wstring& bin, bool& foun
         g_walk[kBody].store(ini_num(path, "body_coll_walking", old == "off" ? 0 : 1) != 0);
         g_skate[kPed].store(ini_num(path, "ped_coll_skating", 0) != 0);
         g_walk[kPed].store(ini_num(path, "ped_coll_walking", 0) != 0);
-        g_skate[kDeck].store(ini_num(path, "deck_coll_skating", 0) != 0);  // 0.12.1 (user): off by default
+        g_skate[kDeck].store(ini_num(path, "deck_coll_skating", 1) != 0);  // 2026-12-19 (user): on by default
         g_walk[kDeck].store(ini_num(path, "deck_coll_walking", 1) != 0);
         // 2026-12-10 (user): falling (bails, off-board air); missing key = the walking value (the old behaviour)
         g_fall[kBody].store(ini_num(path, "body_coll_falling", g_walk[kBody].load()) != 0);

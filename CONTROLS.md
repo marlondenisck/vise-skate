@@ -386,7 +386,7 @@ worth changing:
 | `gun_drop_board` | `1` | Aiming while standing drops the board |
 | `tricks` | `on` | Skate 3 trick names on screen |
 | `gesture_up` / `_down` / `_left` / `_right` | `23` / `7` / `24` / `22` | Which Skate 3 gesture each D-pad direction plays (37 or more = off) |
-| `deck_coll_skating` | `0` | Board deck collision while skating |
+| `deck_coll_skating` | `1` | Board deck collision while skating |
 | `live_static_bounds` | `on` | Use the game's own loaded map collision (experimental) |
 | `live_prop_shapes` | `on` | Read prop and moving-object collision from the game (drawbridges, gates, broken objects) |
 | `bnd_props_all` | `cover` | Solid street objects near you (poles, signs, benches, tables, trees off) block the board: `off`, `cover` or `all` |
